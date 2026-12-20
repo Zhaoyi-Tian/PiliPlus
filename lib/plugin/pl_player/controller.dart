@@ -27,6 +27,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/preview_cache.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
+import 'package:PiliPlus/plugin/pl_player/models/vod_recovery.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
@@ -733,9 +734,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     int? rotate,
     bool Function()? isCurrent,
   }) {
-    _cancelRecovery();
+    _recovery.reset();
     _playRequested = false;
-    _retried = false;
     final id = ++_openId;
     bool current() => id == _openId && (isCurrent?.call() ?? true);
     return _openLock.synchronized(() async {
@@ -978,62 +978,68 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         '!new_stream;!no_chapters;%${bytes(audio)}%$audio';
   }
 
-  Timer? _recoveryTimer;
-  bool _retried = false;
+  final _recovery = VodRecovery();
   bool _playRequested = false;
 
-  void _cancelRecovery() {
-    _recoveryTimer?.cancel();
-    _recoveryTimer = null;
-  }
-
-  void _scheduleRecovery(NativePlayer player) {
+  void _scheduleRecovery(NativePlayer player, {required bool transportError}) {
     final source = dataSource;
-    if (source is! NetworkSource || _recoveryTimer != null || _retried) return;
+    if (isLive || source is! NetworkSource || _playerCount == 0) return;
+    if (!transportError && (!_playRequested || isSeeking.value || processing)) {
+      return;
+    }
     final id = _openId;
     final stalledAt = player.state.position;
-    final alternate = source.alternate(audioOnly: onlyPlayAudio.value);
-    final delay = alternate == null
-        ? const Duration(seconds: 3)
-        : const Duration(milliseconds: 900);
-    _recoveryTimer = Timer(delay, () async {
-      _recoveryTimer = null;
-      if (id != _openId ||
-          player != _videoPlayerController ||
-          source != dataSource ||
-          !_playRequested ||
-          isLive ||
-          isSeeking.value ||
-          playerStatus.isCompleted ||
-          !isBuffering.value ||
-          player.state.position != stalledAt ||
-          player.current.isEmpty) {
-        return;
-      }
+    final audioOnly = onlyPlayAudio.value;
+    final alternate = source.alternate(audioOnly: audioOnly);
+    bool current() =>
+        id == _openId &&
+        _playerCount > 0 &&
+        player == _videoPlayerController &&
+        source == dataSource &&
+        _playRequested &&
+        !isLive &&
+        !isSeeking.value &&
+        !playerStatus.isCompleted &&
+        onlyPlayAudio.value == audioOnly;
 
-      // Retry at most once per open, only after a transport error with no
-      // progress. A full native buffer or a normal user seek is not a failure.
-      _retried = true;
-      final media = player.current.last;
-      final next = alternate ?? source;
-      try {
-        await player.open(
-          media.copyWith(
-            uri: _mediaUri(next),
-            start: stalledAt == Duration.zero ? media.start : stalledAt,
-            extras: {...?media.extras, ..._vodBuffer(next, playbackSpeed)},
-          ),
-          play: true,
-        );
-      } catch (_) {
-        if (id == _openId && _playRequested) {
-          SmartDialog.showToast('视频重连失败，请手动重试');
+    _recovery.schedule(
+      transportError: transportError,
+      alternate: alternate != null,
+      stillStalled: () =>
+          current() &&
+          isBuffering.value &&
+          (player.state.position - stalledAt).abs() <
+              const Duration(milliseconds: 150) &&
+          player.current.isNotEmpty,
+      reopen: () async {
+        final media = player.current.last;
+        final next = alternate ?? source;
+        final resume = player.state.position;
+        try {
+          await player.open(
+            media.copyWith(
+              uri: _mediaUri(next),
+              start: resume == Duration.zero ? media.start : resume,
+              extras: {...?media.extras, ..._vodBuffer(next, playbackSpeed)},
+            ),
+            play: false,
+          );
+          if (!current()) return;
+          if (player.state.rate != playbackSpeed) {
+            await player.setRate(playbackSpeed);
+          }
+          if (current()) await player.play();
+        } catch (_) {
+          if (current()) {
+            SmartDialog.showToast('视频重连失败，请手动重试');
+          }
         }
-      }
-    });
+      },
+    );
   }
 
   Future<void>? refreshPlayer() {
+    _recovery.interrupt();
     if (dataSource is FileSource) {
       return null;
     }
@@ -1145,7 +1151,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       ///completed
       stream.completed.listen((bool completed) {
         if (completed) {
-          _cancelRecovery();
+          _recovery.interrupt();
           playerStatus = .completed;
           _startWakeLockTimer();
 
@@ -1160,6 +1166,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       /// position
       stream.position.listen((Duration position) {
         final posInSeconds = position.inSeconds;
+        if (_playRequested && !isLive && !isSeeking.value && !isBuffering.value) {
+          _recovery.progress(position);
+        }
 
         if (posInSeconds != this.position.value) {
           if (posInSeconds == 0 && playerStatus.isPlaying) {
@@ -1184,6 +1193,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       }),
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
+        if (!buffering) {
+          _recovery.cancel();
+        } else if (!isLive && _playRequested && !playerStatus.isCompleted) {
+          _scheduleRecovery(player, transportError: false);
+        }
         if (!playerStatus.isCompleted) {
           _stopWakeLockTimer();
           _updatePlaybackState();
@@ -1223,7 +1237,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             //tcp: ffurl_read returned 0xdfb9b0bb
             //tcp: ffurl_read returned 0xffffff99
             event.startsWith('tcp: ffurl_read returned ')) {
-          _scheduleRecovery(player);
+          _scheduleRecovery(player, transportError: true);
         } else if (event.startsWith('Could not open codec')) {
           SmartDialog.showToast('无法加载解码器, $event，可能会切换至软解');
         } else if (!onlyPlayAudio.value) {
@@ -1252,7 +1266,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 跳转至指定位置
   Future<void> seekTo(Duration position) async {
     if (_playerCount == 0) return;
-    _cancelRecovery();
+    _recovery.interrupt();
 
     _heartDuration = position.inSeconds;
 
@@ -1335,7 +1349,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 暂停播放
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
     _playRequested = false;
-    _cancelRecovery();
+    _recovery.interrupt();
     await _videoPlayerController?.pause();
     playerStatus = .paused;
 
@@ -1359,7 +1373,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void onSeekStart(int seekFrom) {
-    _cancelRecovery();
+    _recovery.interrupt();
     seekPosition.value = seekFrom;
     isSeeking.value = true;
   }
@@ -1756,7 +1770,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     _playerCount = 0;
-    _cancelRecovery();
+    _recovery.interrupt();
     if (removeSafeArea) {
       showSystemBar();
     }
