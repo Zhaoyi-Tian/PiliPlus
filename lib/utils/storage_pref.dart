@@ -855,14 +855,13 @@ abstract final class Pref {
   static Map<String, String> initBuffer([
     double playbackSpeed = 1.0,
     int? videoBitsPerSecond,
-    bool audioOnly = false,
-    bool afterSeek = false,
+    bool audioOnly = true,
   ]) => VodBuffer.options(
     speed: playbackSpeed,
     seconds: bufferSec,
     manualMiB: audioOnly ? bufferSize : manualBufferSize,
     videoBitsPerSecond: videoBitsPerSecond,
-    afterSeek: afterSeek,
+    androidVideo: Platform.isAndroid && !audioOnly,
   );
 
   static Map<String, String> initLiveBuffer() {

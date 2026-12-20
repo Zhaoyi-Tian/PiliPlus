@@ -24,11 +24,17 @@ class NetworkSource extends DataSource {
     required super.audioSource,
   });
 
-  NetworkSource? alternate({required bool audioOnly}) {
-    if (backupAudio == null && (audioOnly || backupVideo == null)) return null;
+  NetworkSource? alternate({
+    required bool audioOnly,
+    bool checkedOnly = false,
+  }) {
+    // A successful VOD range probe says nothing about the other track.
+    final video = audioOnly ? null : backupVideo;
+    final audio = checkedOnly && !audioOnly ? null : backupAudio;
+    if (video == null && audio == null) return null;
     return NetworkSource(
-      videoSource: backupVideo ?? videoSource,
-      audioSource: backupAudio ?? audioSource,
+      videoSource: video ?? videoSource,
+      audioSource: audio ?? audioSource,
       videoBitsPerSecond: videoBitsPerSecond,
     );
   }

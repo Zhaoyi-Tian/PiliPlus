@@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/setting/widgets/ordered_multi_select_dialog.dart'
 import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
 import 'package:PiliPlus/plugin/pl_player/models/audio_output_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/hwdec_type.dart';
+import 'package:PiliPlus/plugin/pl_player/models/vod_buffer.dart';
 import 'package:PiliPlus/utils/filtering_text.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
@@ -146,9 +147,11 @@ List<SettingsModel> get videoSettings => [
   NormalModel(
     title: '缓冲大小',
     leading: const Icon(Icons.storage_outlined),
-    getSubtitle: () => Pref.manualBufferSize == null
-        ? '自动。点播默认前后各 4 MiB，倍速前向最多 32 MiB。安卓拖动后按码率保留附近片段，后向最多 8 MiB'
-        : '手动。点播前向和后向缓冲各 ${Pref.bufferSize} MiB，倍速时保持不变',
+    getSubtitle: () => Pref.manualBufferSize != null
+        ? '手动。点播前向和后向缓冲各 ${Pref.bufferSize} MiB，倍速时保持不变'
+        : Platform.isAndroid
+        ? '默认。点播前向 ${VodBuffer.androidAheadMiB} MiB，后向 ${VodBuffer.androidBehindMiB} MiB，倍速时保持不变'
+        : '自动。点播默认前后各 4 MiB，倍速前向最多 32 MiB',
     onTap: _showBufferSizeDialog,
   ),
   NormalModel(
@@ -526,7 +529,13 @@ void _showDecimalDialog(
   required String title,
   required String? suffix,
 }) {
-  String value = (GStorage.setting.get(key) ?? defVal).toString();
+  final defaultBuffer =
+      Platform.isAndroid &&
+      key == SettingBoxKey.bufferSize &&
+      Pref.manualBufferSize == null;
+  String value = defaultBuffer
+      ? ''
+      : (GStorage.setting.get(key) ?? defVal).toString();
   showDialog(
     context: context,
     builder: (context) => AlertDialog(
@@ -537,7 +546,17 @@ void _showDecimalDialog(
         keyboardType: const .numberWithOptions(decimal: true),
         onChanged: (val) => value = val,
         inputFormatters: FilteringText.decimal,
-        decoration: suffix == null ? null : InputDecoration(suffixText: suffix),
+        decoration: suffix == null
+            ? null
+            : InputDecoration(
+                suffixText: suffix,
+                hintText: defaultBuffer
+                    ? '前向 ${VodBuffer.androidAheadMiB} / 后向 ${VodBuffer.androidBehindMiB}'
+                    : null,
+                helperText: key == SettingBoxKey.bufferSize
+                    ? '手动填写的数值同时用于前后缓冲'
+                    : null,
+              ),
       ),
       actions: [
         TextButton(
@@ -554,11 +573,15 @@ void _showDecimalDialog(
               await GStorage.setting.delete(key);
               setState();
             },
-            child: const Text('自动'),
+            child: Text(Platform.isAndroid ? '恢复默认' : '自动'),
           ),
         TextButton(
           onPressed: () async {
             try {
+              if (defaultBuffer && value.isEmpty) {
+                Get.back();
+                return;
+              }
               final val = double.parse(value);
               Get.back();
               await GStorage.setting.put(key, val);

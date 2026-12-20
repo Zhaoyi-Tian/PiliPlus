@@ -6,7 +6,10 @@ class VodRecovery {
   Timer? _timer;
   bool _transportError = false;
   bool _used = false;
+  // At most one check per stall and two per open. The primary may have
+  // recovered while the first probe was still in flight.
   bool _probed = false;
+  int _checks = 0;
   int _epoch = 0;
   Duration? _firstPosition;
   bool _advanced = false;
@@ -14,7 +17,7 @@ class VodRecovery {
   void reset() {
     interrupt();
     _used = false;
-    _probed = false;
+    _checks = 0;
   }
 
   void interrupt() {
@@ -25,6 +28,7 @@ class VodRecovery {
 
   void cancel() {
     _epoch++;
+    _probed = false;
     _timer?.cancel();
     _timer = null;
   }
@@ -44,7 +48,9 @@ class VodRecovery {
     Future<bool> Function()? checkAlternate,
     required Future<void> Function() reopen,
   }) {
-    if (_used || (!transportError && (_probed || !alternate || !_advanced))) {
+    if (_used ||
+        (!transportError &&
+            (_probed || _checks >= 2 || !alternate || !_advanced))) {
       return;
     }
     if (_timer != null) {
@@ -62,6 +68,7 @@ class VodRecovery {
       if (!stillStalled()) return;
       if (!transportError && checkAlternate != null) {
         _probed = true;
+        _checks++;
         // A pause, seek, recovered primary, explicit error or a different
         // video invalidates even a successful in-flight probe.
         if (!await checkAlternate() || _epoch != epoch || !stillStalled()) {

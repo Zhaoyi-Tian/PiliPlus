@@ -43,9 +43,7 @@ class BottomControl extends StatelessWidget {
   void onSeek(int milliseconds) {
     controller
       ..hoverDx = null
-      ..position.value = milliseconds ~/ 1000
-      ..onSeekEnd()
-      ..seekTo(Duration(milliseconds: milliseconds));
+      ..onSeekEnd(Duration(milliseconds: milliseconds));
   }
 
   void _onHover(double dx, int seconds) {
@@ -99,6 +97,9 @@ class BottomControl extends StatelessWidget {
                         progress: controller.progress,
                         buffered: controller.buffered.value,
                         total: controller.duration.value,
+                        totalMilliseconds: () =>
+                            controller.durationInMilliseconds,
+                        onDragCancel: controller.onSeekEnd,
                         progressBarColor: primary,
                         baseBarColor: const Color(0x33FFFFFF),
                         bufferedBarColor: bufferedBarColor,

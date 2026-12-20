@@ -26,6 +26,7 @@ import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/preview_cache.dart';
+import 'package:PiliPlus/plugin/pl_player/models/scrub.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/vod_probe.dart';
 import 'package:PiliPlus/plugin/pl_player/models/vod_recovery.dart';
@@ -87,14 +88,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   final Rx<DataStatus> dataStatus = Rx(.none);
 
-  Duration? seekToPos;
+  late final _scrubs = ScrubQueue(_seekNative);
+  int get scrubStartMs =>
+      _scrubs.pending?.inMilliseconds ?? positionInMilliseconds;
   bool hasToasted = false;
   final RxBool isSeeking = false.obs;
 
   final RxInt position = RxInt(0);
   final RxInt seekPosition = RxInt(0);
-  int get progress =>
-      isSeeking.value && hoverDx == null ? seekPosition.value : position.value;
+  int get progress {
+    if (isSeeking.value && hoverDx == null) return seekPosition.value;
+    final current = position.value;
+    return _scrubs.pending?.inSeconds ?? current;
+  }
 
   int get positionInMilliseconds =>
       videoPlayerController?.state.position.inMilliseconds ?? 0;
@@ -735,6 +741,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     int? rotate,
     bool Function()? isCurrent,
   }) {
+    _scrubs.reset();
+    isSeeking.value = false;
+    hasToasted = false;
     _recovery.reset();
     _playRequested = false;
     final id = ++_openId;
@@ -748,7 +757,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         this.width = width;
         this.height = height;
         this.dataSource = dataSource;
-        _afterSeek = false;
         _autoPlay = autoplay;
         // 初始化数据加载状态
         dataStatus.value = DataStatus.loading;
@@ -906,15 +914,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return player;
   }
 
-  bool _afterSeek = false;
-
   Map<String, String> _vodBuffer(NetworkSource source, double speed) =>
-      Pref.initBuffer(
-        speed,
-        source.videoBitsPerSecond,
-        onlyPlayAudio.value,
-        _afterSeek,
-      );
+      Pref.initBuffer(speed, source.videoBitsPerSecond, onlyPlayAudio.value);
 
   void _applyVodBuffer(Player player, NetworkSource source, double speed) {
     final options = _vodBuffer(source, speed);
@@ -1007,7 +1008,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final id = _openId;
     final stalledAt = player.state.position;
     final audioOnly = onlyPlayAudio.value;
-    final alternate = source.alternate(audioOnly: audioOnly);
+    final alternate = source.alternate(
+      audioOnly: audioOnly,
+      checkedOnly: !transportError,
+    );
     final mirror = audioOnly ? source.backupAudio : source.backupVideo;
     // A slow read is not a transport failure. Keep the existing stream when
     // the selected track has no alternative or a custom proxy is configured.
@@ -1020,6 +1024,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         _playRequested &&
         !isLive &&
         !isSeeking.value &&
+        _scrubs.pending == null &&
         !playerStatus.isCompleted &&
         onlyPlayAudio.value == audioOnly;
 
@@ -1070,6 +1075,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   Future<void>? refreshPlayer() {
+    _scrubs.reset();
     _recovery.interrupt();
     if (dataSource is FileSource) {
       return null;
@@ -1294,31 +1300,26 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _subscriptions = null;
   }
 
-  /// 跳转至指定位置
-  Future<void> seekTo(Duration position) async {
+  /// Programmatic jumps supersede a pending drag and keep their Future.
+  Future<void> seekTo(Duration position) {
+    _scrubs.reset();
+    return _seekNative(position);
+  }
+
+  Future<void> _seekNative(Duration position) async {
     if (_playerCount == 0) return;
     _recovery.interrupt();
 
     _heartDuration = position.inSeconds;
 
-    danmakuController?.clear();
     try {
+      danmakuController?.clear();
       final player = _videoPlayerController;
       if (player == null) return;
       final id = _openId;
       await player.seek(position);
       if (id != _openId || player != _videoPlayerController) return;
       _updateIOSPip(position);
-      if (!_afterSeek &&
-          Platform.isAndroid &&
-          !isLive &&
-          !onlyPlayAudio.value &&
-          position > Duration.zero &&
-          dataSource is NetworkSource &&
-          Pref.manualBufferSize == null) {
-        _afterSeek = true;
-        _applyVodBuffer(player, dataSource as NetworkSource, playbackSpeed);
-      }
     } catch (e) {
       if (kDebugMode) debugPrint('seek failed: $e');
     }
@@ -1411,15 +1412,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void onSeekStart(int seekFrom) {
+    _scrubs.begin();
     _recovery.interrupt();
     seekPosition.value = seekFrom;
     isSeeking.value = true;
   }
 
-  void onSeekEnd() {
+  void onSeekEnd([Duration? target]) {
     hidePreviewIfNeeded();
     hasToasted = false;
     isSeeking.value = false;
+    if (target != null) {
+      position.value = target.inSeconds;
+      _recovery.interrupt();
+    }
+    _scrubs.finish(target);
     hideTaskControls();
   }
 
@@ -1527,6 +1534,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
     if (!isLive && isCompleted) {
+      _scrubs.reset();
       await videoPlayerController!.seek(Duration.zero);
       _playRequested = true;
       await videoPlayerController!.play();
@@ -1808,6 +1816,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     _playerCount = 0;
+    _scrubs.reset();
     _recovery.interrupt();
     if (removeSafeArea) {
       showSystemBar();

@@ -135,6 +135,10 @@ class Request {
         .listen(_onConnectivityChanged, onError: (Object _) {});
   }
 
+  // Give the next page a chance to reuse the API connection. No keepalive
+  // requests are sent. The handover listener still retires old pools.
+  static final _idleTimeout = Duration(seconds: Platform.isAndroid ? 45 : 15);
+
   static (IOHttpClientAdapter, ConnectionManager?) _createPool() {
     final bool enableSystemProxy;
     late final String systemProxyHost;
@@ -150,18 +154,18 @@ class Request {
     final http11Adapter = IOHttpClientAdapter(
       createHttpClient: enableSystemProxy
           ? () => HttpClient()
-              ..idleTimeout = const Duration(seconds: 15)
+              ..idleTimeout = _idleTimeout
               ..autoUncompress = false
               ..findProxy = ((_) => 'PROXY $systemProxyHost:$systemProxyPort')
               ..badCertificateCallback = (cert, host, port) => true
           : () => HttpClient()
-              ..idleTimeout = const Duration(seconds: 15)
+              ..idleTimeout = _idleTimeout
               ..autoUncompress = false, // Http2Adapter没有自动解压, 统一行为
     );
 
     final connectionManager = _enableHttp2
         ? ConnectionManager(
-            idleTimeout: const Duration(seconds: 15),
+            idleTimeout: _idleTimeout,
             // 同时声明 http/1.1：只提供 http/1.1 的服务端（RFC 7301 严格实现）
             // 会抛 DioH2NotSupportedException 并落到 fallbackAdapter，
             // 否则 TLS 握手阶段就被 no_application_protocol 拒绝。

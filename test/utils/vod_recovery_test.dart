@@ -118,6 +118,39 @@ void main() {
     expect(attempts, 1);
   });
 
+  testWidgets('a second stall may probe again after a late result', (
+    tester,
+  ) async {
+    play();
+    final lateResult = Completer<bool>();
+    schedule(probe: () => lateResult.future);
+    await tester.pump(const Duration(seconds: 3));
+    recovery.cancel();
+    lateResult.complete(true);
+    await tester.pump();
+    expect(attempts, 0);
+    schedule(probe: () => Future.value(true));
+    await tester.pump(const Duration(seconds: 3));
+    expect(attempts, 1);
+  });
+
+  testWidgets('failed probes are capped at two per video', (tester) async {
+    play();
+    var probes = 0;
+    for (var i = 0; i < 4; i++) {
+      schedule(
+        probe: () {
+          probes++;
+          return Future.value(false);
+        },
+      );
+      await tester.pump(const Duration(seconds: 3));
+      recovery.cancel();
+    }
+    expect(probes, 2);
+    expect(attempts, 0);
+  });
+
   testWidgets('only a still-stalled player uses a responsive mirror', (
     tester,
   ) async {

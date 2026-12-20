@@ -42,6 +42,7 @@ import 'package:PiliPlus/plugin/pl_player/models/double_tap_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/gesture_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/preview_cache.dart';
+import 'package:PiliPlus/plugin/pl_player/models/scrub.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/app_bar_ani.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/backward_seek.dart';
@@ -898,24 +899,26 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   }
 
   late num _seekLevel;
+  late ScrubOffset _scrubOffset;
+  Duration? _dragTarget;
+
   void _onHorizontalDragStart() {
     _seekLevel = plPlayerController.sliderScale / maxWidth;
-    plPlayerController.onSeekStart(plPlayerController.position.value);
+    final startMs = plPlayerController.scrubStartMs;
+    _scrubOffset = ScrubOffset(startMs);
+    _dragTarget = null;
+    plPlayerController.onSeekStart(startMs ~/ 1000);
   }
 
   void _onHorizontalDragUpdate(double dx) {
-    final curPos =
-        plPlayerController.seekToPos?.inMilliseconds ??
-        plPlayerController.seekPosition.value * 1000;
-    final posDelta = (dx * _seekLevel).round();
-    final newPos = (curPos + posDelta).clamp(
-      0,
+    if (!plPlayerController.isSeeking.value) return;
+    final newPos = _scrubOffset.advance(
+      dx * _seekLevel,
       plPlayerController.durationInMilliseconds,
     );
     final seconds = newPos ~/ 1000;
-    plPlayerController
-      ..seekToPos = Duration(milliseconds: newPos)
-      ..seekPosition.value = seconds;
+    _dragTarget = Duration(milliseconds: newPos);
+    plPlayerController.seekPosition.value = seconds;
     if (!plPlayerController.isFileSource &&
         plPlayerController.showSeekPreview) {
       plPlayerController.updatePreviewIndex(seconds);
@@ -923,18 +926,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   }
 
   void _onHorizontalDragEnd() {
-    if (plPlayerController.seekToPos case final seekToPos?) {
-      feedBack();
-      plPlayerController
-        ..position.value = seekToPos.inSeconds
-        ..seekTo(seekToPos)
-        ..seekToPos = null;
-    } else {
-      plPlayerController.position.value =
-          plPlayerController.videoPlayerController?.state.position.inSeconds ??
-          0;
-    }
-    plPlayerController.onSeekEnd();
+    final target = _dragTarget;
+    _dragTarget = null;
+    if (!plPlayerController.isSeeking.value) return;
+    if (target != null) feedBack();
+    plPlayerController.onSeekEnd(target);
   }
 
   late double _brightnessLevel, _volumeLevel;
@@ -1010,8 +1006,8 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           (details.localFocalPoint.dx >= _topRightRx ||
               details.localFocalPoint.dx <= _topLeftDx)) {
         if (!plPlayerController.hasToasted) {
+          _dragTarget = null;
           plPlayerController
-            ..seekToPos = null
             ..hasToasted = true
             ..hidePreviewIfNeeded();
           SmartDialog.showAttach(

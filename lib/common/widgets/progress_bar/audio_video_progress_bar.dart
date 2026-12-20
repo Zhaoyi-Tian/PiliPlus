@@ -40,6 +40,8 @@ class ProgressBar extends LeafRenderObjectWidget {
     super.key,
     required this.progress,
     required this.total,
+    this.totalMilliseconds,
+    this.onDragCancel,
     this.buffered = 0,
     this.onSeek,
     this.onDragStart,
@@ -67,6 +69,9 @@ class ProgressBar extends LeafRenderObjectWidget {
   /// The total duration of the media.
   /// seconds
   final int total;
+
+  final ValueGetter<int>? totalMilliseconds;
+  final VoidCallback? onDragCancel;
 
   /// The currently buffered content of the media.
   ///
@@ -195,6 +200,8 @@ class ProgressBar extends LeafRenderObjectWidget {
     return RenderProgressBar(
       progress: progress,
       total: total,
+      totalMilliseconds: totalMilliseconds,
+      onDragCancel: onDragCancel,
       buffered: buffered,
       onSeek: onSeek,
       onDragStart: onDragStart,
@@ -221,6 +228,8 @@ class ProgressBar extends LeafRenderObjectWidget {
   ) {
     renderObject
       ..total = total
+      ..totalMilliseconds = totalMilliseconds
+      ..onDragCancel = onDragCancel
       ..progress = progress
       ..buffered = buffered
       ..onSeek = onSeek
@@ -348,6 +357,8 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
   RenderProgressBar({
     required this._progress,
     required this._total,
+    this.totalMilliseconds,
+    this.onDragCancel,
     required this._buffered,
     this._onSeek,
     ThumbDragStartCallback? onDragStart,
@@ -376,7 +387,10 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
         ..onStart = _onDragStart
         ..onUpdate = _onDragUpdate
         ..onEnd = _onDragEnd
-        ..onCancel = _finishDrag;
+        ..onCancel = () {
+          if (_userIsDraggingThumb) onDragCancel?.call();
+          _finishDrag();
+        };
     }
     if (!_userIsDraggingThumb) {
       _thumbValue = _proportionOfTotal(_progress);
@@ -440,12 +454,14 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
     markNeedsPaint();
   }
 
-  int _currentThumbDuration() {
-    return (_thumbValue * total).round();
-  }
+  ValueGetter<int>? totalMilliseconds;
+  VoidCallback? onDragCancel;
+
+  int _currentThumbDuration() => _currentThumbDurationInMilliseconds() ~/ 1000;
 
   int _currentThumbDurationInMilliseconds() {
-    return (_thumbValue * total * 1000).round();
+    final length = totalMilliseconds?.call() ?? total * 1000;
+    return (_thumbValue * length).round();
   }
 
   // This needs to stay in sync with the layout. This could be a potential
@@ -461,6 +477,7 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
     double barStart = barCapRadius;
     double barEnd = size.width - barCapRadius;
     final barWidth = barEnd - barStart;
+    if (barWidth <= 0) return;
     final position = (dx - barStart).clamp(0.0, barWidth);
     _thumbValue = position / barWidth;
     _progress = _currentThumbDuration();
@@ -846,7 +863,7 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
   void increaseAction() {
     final newValue = _thumbValue + _semanticActionUnit;
     _thumbValue = (newValue).clamp(0.0, 1.0);
-    onSeek?.call(_currentThumbDuration());
+    onSeek?.call(_currentThumbDurationInMilliseconds());
     markNeedsPaint();
     markNeedsSemanticsUpdate();
   }
@@ -854,7 +871,7 @@ class RenderProgressBar extends RenderBox implements MouseTrackerAnnotation {
   void decreaseAction() {
     final newValue = _thumbValue - _semanticActionUnit;
     _thumbValue = (newValue).clamp(0.0, 1.0);
-    onSeek?.call(_currentThumbDuration());
+    onSeek?.call(_currentThumbDurationInMilliseconds());
     markNeedsPaint();
     markNeedsSemanticsUpdate();
   }

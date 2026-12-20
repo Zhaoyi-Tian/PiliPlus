@@ -54,6 +54,22 @@ void main() {
     expect(next.alternate(audioOnly: false), isNull);
   });
 
+  test('a range probe only replaces the track it checked', () {
+    final source = NetworkSource(
+      videoSource: cosov,
+      audioSource: 'audio',
+      backupVideo: akamai,
+      backupAudio: 'alternate-audio',
+    );
+    final video = source.alternate(audioOnly: false, checkedOnly: true)!;
+    expect(video.videoSource, akamai);
+    expect(video.audioSource, 'audio');
+    final audio = source.alternate(audioOnly: true, checkedOnly: true)!;
+    expect(audio.videoSource, cosov);
+    expect(audio.audioSource, 'alternate-audio');
+    expect(source.alternate(audioOnly: false)!.audioSource, 'alternate-audio');
+  });
+
   test('Akamai selects its signed backup without changing any bytes', () {
     expect(VideoUtils.getCdnUrl([cosov, akamai]), akamai);
   });
