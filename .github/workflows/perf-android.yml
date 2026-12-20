@@ -91,24 +91,48 @@ jobs:
             cp build/app/outputs/flutter-apk/app-release.apk "comparison/$1.apk"
           }
           git restore --source="$BASE" -- lib
+          git diff --exit-code "$BASE" -- 'lib/**/*.dart'
           build_apk baseline
           git restore --source=HEAD -- lib
+          git diff --exit-code HEAD -- 'lib/**/*.dart'
+          # Force a fresh AOT compilation even if a Gradle incremental cache
+          # would otherwise consider both app builds up to date.
+          for dir in .dart_tool/flutter_build build/app/intermediates/flutter; do
+            if [ -d "$dir" ]; then
+              mv "$dir" "$RUNNER_TEMP/base-$(basename "$dir")"
+            fi
+          done
           build_apk optimized
           cd comparison
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          for apk in baseline optimized; do
-            "$signer" verify --print-certs "$apk.apk" > "$RUNNER_TEMP/$apk.certs"
-            awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/$apk.certs" > "$apk.signer"
-            grep -Eq '^[a-fA-F0-9]{64}$' "$apk.signer"
-            unzip -p "$apk.apk" lib/arm64-v8a/libapp.so | sha256sum > "$apk.dart"
-          done
-          cmp baseline.signer optimized.signer
-          ! cmp -s baseline.dart optimized.dart || exit 1
           sha256sum *.apk | tee SHA256SUMS
           printf 'baseline %s\noptimized %s\n' "$BASE" "$GITHUB_SHA" > revisions.txt
+          for apk in baseline optimized; do
+            unzip -p "$apk.apk" lib/arm64-v8a/libapp.so | sha256sum | tee "$apk.dart"
+          done
+      - name: Inspect APK certificates
+        run: |
+          cd comparison
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          echo "Using $signer"
+          for apk in baseline optimized; do
+            "$signer" verify --verbose --print-certs "$apk.apk" | tee "$RUNNER_TEMP/$apk.certs"
+            awk '/certificate SHA-256 digest:/ {print $NF; exit}' "$RUNNER_TEMP/$apk.certs" > "$apk.signer"
+          done
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && hashFiles('comparison/*.apk') != '' }}
         with:
           name: piliplus-arm64-comparison
           path: comparison/
           if-no-files-found: error
           retention-days: 3
+      - name: Require matching signers and distinct Dart programs
+        working-directory: comparison
+        run: |
+          set -x
+          sha256sum -c SHA256SUMS
+          grep -Eq '^[a-fA-F0-9]{64}$' baseline.signer
+          cmp baseline.signer optimized.signer
+          if cmp -s baseline.dart optimized.dart; then
+            echo "::error::Both builds contain identical libapp.so"
+            exit 1
+          fi
