@@ -1,4 +1,5 @@
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
+import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,6 +15,43 @@ void main() {
   setUp(() {
     VideoUtils.cdnService = CDNService.akamai;
     VideoUtils.disableAudioCDN = false;
+  });
+
+  test('automatic recovery keeps an alternate signed URL byte-for-byte', () {
+    VideoUtils.cdnService = CDNService.backupUrl;
+    expect(VideoUtils.backupFor(cosov, [cosov, mcdn, akamai]), akamai);
+    expect(VideoUtils.backupFor(akamai, [cosov, akamai]), cosov);
+  });
+
+  test('does not override a pinned CDN, custom URL or use an unsafe mirror', () {
+    expect(VideoUtils.backupFor(akamai, [cosov, akamai]), isNull);
+    VideoUtils.cdnService = CDNService.backupUrl;
+    expect(VideoUtils.backupFor('custom', [cosov, akamai]), isNull);
+    expect(
+      VideoUtils.backupFor(cosov, [
+        cosov,
+        mcdn,
+        akamai.replaceFirst('https:', 'http:'),
+        akamai.replaceFirst('.net/', '.net.example.com/'),
+        cosov.replaceFirst('01/', '02/'),
+      ]),
+      isNull,
+    );
+  });
+
+  test('one fallback keeps bitrate and the other track, without a loop', () {
+    final source = NetworkSource(
+      videoSource: cosov,
+      audioSource: 'audio',
+      videoBitsPerSecond: 16000000,
+      backupVideo: akamai,
+    );
+    expect(source.alternate(audioOnly: true), isNull);
+    final next = source.alternate(audioOnly: false)!;
+    expect(next.videoSource, akamai);
+    expect(next.videoBitsPerSecond, source.videoBitsPerSecond);
+    expect(next.audioSource, 'audio');
+    expect(next.alternate(audioOnly: false), isNull);
   });
 
   test('Akamai selects its signed backup without changing any bytes', () {

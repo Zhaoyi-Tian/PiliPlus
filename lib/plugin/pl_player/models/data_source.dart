@@ -13,12 +13,25 @@ sealed class DataSource {
 
 class NetworkSource extends DataSource {
   final int? videoBitsPerSecond;
+  final String? backupVideo;
+  final String? backupAudio;
 
   NetworkSource({
+    this.backupVideo,
+    this.backupAudio,
     this.videoBitsPerSecond,
     required super.videoSource,
     required super.audioSource,
   });
+
+  NetworkSource? alternate({required bool audioOnly}) {
+    if (backupAudio == null && (audioOnly || backupVideo == null)) return null;
+    return NetworkSource(
+      videoSource: backupVideo ?? videoSource,
+      audioSource: backupAudio ?? audioSource,
+      videoBitsPerSecond: videoBitsPerSecond,
+    );
+  }
 }
 
 class FileSource extends DataSource {

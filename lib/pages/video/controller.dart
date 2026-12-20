@@ -122,6 +122,7 @@ class VideoDetailController extends GetxController
   /// 播放器配置 画质 音质 解码格式
   final Rxn<VideoQuality> currentVideoQa = Rxn<VideoQuality>();
   AudioQuality? currentAudioQa;
+  AudioItem? _selectedAudio;
   late VideoDecodeFormatType currentDecodeFormats;
 
   // 是否开始自动播放 存在多p的情况下，第二p需要为true
@@ -713,6 +714,7 @@ class VideoDetailController extends GetxController
         (i) => i.id == currentAudioQa!.code,
         orElse: () => data.dash!.audio!.first,
       );
+      _selectedAudio = firstAudio;
       audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
 
@@ -753,6 +755,11 @@ class VideoDetailController extends GetxController
               videoSource: videoUrl!,
               videoBitsPerSecond: firstVideo.bandWidth,
               audioSource: audioUrl,
+              backupVideo: VideoUtils.backupFor(videoUrl, firstVideo.playUrls),
+              backupAudio: VideoUtils.backupFor(
+                audioUrl,
+                _selectedAudio?.playUrls,
+              ),
             ),
       seekTo: seek,
       duration: data.timeLength == null
@@ -913,6 +920,8 @@ class VideoDetailController extends GetxController
         }
       }
       data = response;
+      _selectedAudio = null;
+      currentAudioQa = null;
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
@@ -1022,6 +1031,7 @@ class VideoDetailController extends GetxController
           plPlayerController.cacheAudioQa,
         );
         audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
+        _selectedAudio = firstAudio;
         currentAudioQa = AudioQuality.fromCode(firstAudio.id);
       } else {
         audioUrl = '';
@@ -1334,6 +1344,7 @@ class VideoDetailController extends GetxController
     defaultST = null;
     videoUrl = null;
     audioUrl = null;
+    _selectedAudio = null;
 
     // danmaku
     savedDanmaku = null;

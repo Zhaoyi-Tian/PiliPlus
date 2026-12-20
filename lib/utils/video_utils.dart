@@ -112,6 +112,30 @@ abstract final class VideoUtils {
               .toString();
   }
 
+  // Use only an alternate URL from the very same DASH representation.
+  // Never rewrite hosts on signed URLs or override an explicitly pinned CDN.
+  static String? backupFor(String? selected, Iterable<String>? urls) {
+    if (cdnService != CDNService.backupUrl ||
+        selected == null ||
+        urls == null ||
+        !urls.contains(selected)) {
+      return null;
+    }
+    final host = Uri.tryParse(selected)?.host;
+    if (host == null || host.isEmpty) return null;
+    for (final url in urls) {
+      if (!_mirrorRegex.hasMatch(url)) continue;
+      final uri = Uri.tryParse(url);
+      if (uri != null &&
+          uri.scheme == 'https' &&
+          uri.host != host &&
+          uri.queryParameters['os'] != 'mcdn') {
+        return url;
+      }
+    }
+    return null;
+  }
+
   static String getLiveCdnUrl(CodecItem e, {int index = 0}) {
     final urlInfo = e.urlInfo.getOrFirst(index);
     return (liveCdnUrl ?? urlInfo.host) + e.baseUrl + urlInfo.extra;
