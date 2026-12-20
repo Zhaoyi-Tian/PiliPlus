@@ -69,6 +69,7 @@ import 'package:native_device_orientation/native_device_orientation.dart';
 import 'package:nativeapi/nativeapi.dart' as nativeapi show Size, Rectangle;
 import 'package:path/path.dart' as path;
 import 'package:screen_brightness_platform_interface/screen_brightness_platform_interface.dart';
+import 'package:synchronized/synchronized.dart' show Lock;
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -695,6 +696,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       .._playerCount += 1;
   }
 
+  // All video detail pages share one native player. Avoid competing opens
+  // when a second selection finishes while the decoder is being created.
+  final _openLock = Lock();
+  int _openId = 0;
   bool _processing = false;
   bool get processing => _processing;
 
@@ -727,69 +732,75 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     Volume? volume,
     bool autoFullScreenFlag = false,
     int? rotate,
-  }) async {
-    try {
-      _processing = true;
-      this.isLive = isLive;
-      _videoType = videoType ?? VideoType.ugc;
-      this.width = width;
-      this.height = height;
-      this.dataSource = dataSource;
-      _autoPlay = autoplay;
-      // 初始化数据加载状态
-      dataStatus.value = DataStatus.loading;
-      // 初始化全屏方向
-      _isVertical = isVertical ?? false;
-      _aid = aid;
-      _bvid = bvid;
-      this.cid = cid;
-      _epid = epid;
-      _seasonId = seasonId;
-      _pgcType = pgcType;
+    bool Function()? isCurrent,
+  }) {
+    final id = ++_openId;
+    bool current() => id == _openId && (isCurrent?.call() ?? true);
+    return _openLock.synchronized(() async {
+      if (!current() || _playerCount == 0) return;
+      try {
+        _processing = true;
+        this.isLive = isLive;
+        _videoType = videoType ?? VideoType.ugc;
+        this.width = width;
+        this.height = height;
+        this.dataSource = dataSource;
+        _autoPlay = autoplay;
+        // 初始化数据加载状态
+        dataStatus.value = DataStatus.loading;
+        // 初始化全屏方向
+        _isVertical = isVertical ?? false;
+        _aid = aid;
+        _bvid = bvid;
+        this.cid = cid;
+        _epid = epid;
+        _seasonId = seasonId;
+        _pgcType = pgcType;
 
-      if (showSeekPreview) {
-        _clearPreview();
+        if (showSeekPreview) {
+          _clearPreview();
+        }
+        cancelLongPressTimer();
+        if (_videoPlayerController != null &&
+            _videoPlayerController!.state.playing) {
+          await pause(notify: false);
+        }
+
+        if (_playerCount == 0 || !current()) return;
+        // 配置Player 音轨、字幕等等
+        await _createVideoController(dataSource, seekTo, volume, rotate);
+
+        if (_playerCount == 0) {
+          _removeListeners();
+          _videoPlayerController?.dispose();
+          _videoPlayerController = null;
+          _videoController = null;
+          return;
+        }
+
+        if (!current()) return;
+        updateDuration(duration ?? _videoPlayerController!.state.duration);
+        position.value = buffered.value = seekTo?.inSeconds ?? 0;
+
+        dataStatus.value = .loaded;
+
+        if (autoFullScreenFlag && autoEnterFullScreen) {
+          triggerFullScreen(status: true);
+        }
+
+        await _initializePlayer(current);
+        if (current()) onInit?.call();
+      } catch (err, stackTrace) {
+        if (!current()) return;
+        dataStatus.value = DataStatus.error;
+        if (kDebugMode) {
+          debugPrint(stackTrace.toString());
+          debugPrint('plPlayer err:  $err');
+        }
+      } finally {
+        _processing = false;
       }
-      cancelLongPressTimer();
-      if (_videoPlayerController != null &&
-          _videoPlayerController!.state.playing) {
-        await pause(notify: false);
-      }
-
-      if (_playerCount == 0) {
-        return;
-      }
-      // 配置Player 音轨、字幕等等
-      await _createVideoController(dataSource, seekTo, volume, rotate);
-
-      if (_playerCount == 0) {
-        _removeListeners();
-        _videoPlayerController?.dispose();
-        _videoPlayerController = null;
-        _videoController = null;
-        return;
-      }
-
-      updateDuration(duration ?? _videoPlayerController!.state.duration);
-      position.value = buffered.value = seekTo?.inSeconds ?? 0;
-
-      dataStatus.value = .loaded;
-
-      if (autoFullScreenFlag && autoEnterFullScreen) {
-        triggerFullScreen(status: true);
-      }
-
-      await _initializePlayer();
-      onInit?.call();
-    } catch (err, stackTrace) {
-      dataStatus.value = DataStatus.error;
-      if (kDebugMode) {
-        debugPrint(stackTrace.toString());
-        debugPrint('plPlayer err:  $err');
-      }
-    } finally {
-      _processing = false;
-    }
+    });
   }
 
   String? shadersDirPath;
@@ -891,7 +902,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return player;
   }
 
-  late final buffer = Pref.initBuffer(_playbackSpeed.value);
+  Map<String, String> _vodBuffer(NetworkSource source, double speed) =>
+      Pref.initBuffer(
+        speed,
+        onlyPlayAudio.value ? 1 : source.videoBitsPerSecond,
+      );
+
   late final liveBuffer = Pref.initLiveBuffer();
 
   // 配置播放器
@@ -927,8 +943,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         'cache': 'no'
       else if (isLive)
         ...liveBuffer
-      else
-        ...buffer,
+      else if (dataSource is NetworkSource)
+        ..._vodBuffer(dataSource, playbackSpeed),
       'video-rotate': ?rotate?.toString(),
     };
 
@@ -967,14 +983,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
       var media = ctr.current.last;
-      if (!isLive) media = media.copyWith(start: ctr.state.position);
+      if (dataSource case NetworkSource source when !isLive) {
+        media = media.copyWith(
+          start: ctr.state.position,
+          extras: {...?media.extras, ..._vodBuffer(source, playbackSpeed)},
+        );
+      }
       return ctr.open(media, play: true);
     }
     return null;
   }
 
   // 开始播放
-  Future<void> _initializePlayer() async {
+  Future<void> _initializePlayer(bool Function() current) async {
     if (_instance == null) return;
     // 设置倍速
     if (_videoPlayerController != null) {
@@ -983,6 +1004,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         await setPlaybackSpeed(speed);
       }
     }
+    if (!current()) return;
     _initVideoFit();
 
     // 自动播放
@@ -1202,10 +1224,27 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Future<void> setPlaybackSpeed(double speed) async {
     lastPlaybackSpeed = playbackSpeed;
 
-    if (speed == _videoPlayerController?.state.rate) return;
+    final player = _videoPlayerController;
+    if (speed == player?.state.rate && (isLive || speed == playbackSpeed)) {
+      return;
+    }
 
-    await _videoPlayerController?.setRate(speed);
-    if (!isLive) _playbackSpeed.value = speed;
+    await player?.setRate(speed);
+    if (player != _videoPlayerController) return;
+    if (!isLive) {
+      _playbackSpeed.value = speed;
+      if (player != null && dataSource is NetworkSource) {
+        // Long press changes rate without re-opening the current media.
+        final options = _vodBuffer(dataSource as NetworkSource, speed);
+        for (final key in const [
+          'demuxer-max-bytes',
+          'cache-secs',
+          'demuxer-hysteresis-secs',
+        ]) {
+          player.setProperty(key, options[key]!);
+        }
+      }
+    }
     _updatePlaybackState();
     if (danmakuController != null) {
       try {

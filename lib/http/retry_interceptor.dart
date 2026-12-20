@@ -12,7 +12,9 @@ class RetryInterceptor extends Interceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    if (err.requestOptions.responseType == ResponseType.stream) {
+    final token = err.requestOptions.cancelToken;
+    if (token?.isCancelled == true ||
+        err.requestOptions.responseType == ResponseType.stream) {
       return handler.next(err);
     }
     if (err.response != null) {
@@ -64,10 +66,16 @@ class RetryInterceptor extends Interceptor {
               Duration(
                 milliseconds: ++err.requestOptions.extra['_rt'] * _delay,
               ),
-              () => _client
-                  .fetch(err.requestOptions)
-                  .then(handler.resolve)
-                  .onError<DioException>((error, _) => handler.reject(error)),
+              () {
+                if (token?.cancelError case final cancellation?) {
+                  handler.reject(cancellation);
+                  return;
+                }
+                _client
+                    .fetch(err.requestOptions)
+                    .then(handler.resolve)
+                    .onError<DioException>((error, _) => handler.reject(error));
+              },
             );
           } else {
             handler.next(err);

@@ -28,6 +28,29 @@ PlayUrlModel _playUrl(List<VideoQuality> videoIds) => PlayUrlModel.fromJson({
 });
 
 void main() {
+  test('a missing advertised stream can be requested, then falls back safely', () {
+    final video = _playUrl([
+      VideoQuality.dolbyVision,
+      VideoQuality.high1080,
+      VideoQuality.clear480,
+    ]);
+    final streams = video.dash!.video!..removeAt(1);
+    final preferred = VideoQuality.high1080.code;
+    expect(
+      VideoUtils.targetVideoQuality(streams, video.acceptQuality, preferred),
+      preferred,
+    );
+    final selected = VideoUtils.findTargetVideo(
+      streams,
+      preferred,
+      video.acceptQuality,
+      video.supportFormats!,
+      [.AV1],
+    );
+    expect(selected.$1, VideoQuality.clear480.code);
+    expect(selected.$4, same(streams.last));
+  });
+
   test('find target quality', () {
     final playUrl = _playUrl(VideoQuality.values);
     final dash = playUrl.dash!;

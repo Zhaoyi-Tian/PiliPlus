@@ -12,7 +12,10 @@ sealed class DataSource {
 }
 
 class NetworkSource extends DataSource {
+  final int? videoBitsPerSecond;
+
   NetworkSource({
+    this.videoBitsPerSecond,
     required super.videoSource,
     required super.audioSource,
   });

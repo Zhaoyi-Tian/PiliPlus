@@ -146,8 +146,9 @@ List<SettingsModel> get videoSettings => [
   NormalModel(
     title: '缓冲大小',
     leading: const Icon(Icons.storage_outlined),
-    getSubtitle: () =>
-        '当前：${Pref.bufferSize}MB。点播视频的前向和后向缓冲区大小（此选项即mpv的--demuxer-max-bytes，--demuxer-max-back-bytes）。直播流请设置下方的直播缓冲大小',
+    getSubtitle: () => Pref.manualBufferSize == null
+        ? '自动。点播默认前后各 4 MiB，倍速播放时根据码率增加前向缓冲，最多 32 MiB'
+        : '手动。点播前向和后向缓冲各 ${Pref.bufferSize} MiB，倍速时保持不变',
     onTap: _showBufferSizeDialog,
   ),
   NormalModel(
@@ -546,6 +547,15 @@ void _showDecimalDialog(
             style: TextStyle(color: ColorScheme.of(context).outline),
           ),
         ),
+        if (key == SettingBoxKey.bufferSize)
+          TextButton(
+            onPressed: () async {
+              Get.back();
+              await GStorage.setting.delete(key);
+              setState();
+            },
+            child: const Text('自动'),
+          ),
         TextButton(
           onPressed: () async {
             try {
@@ -571,7 +581,7 @@ void _showBufferSizeDialog(BuildContext context, VoidCallback setState) =>
       key: SettingBoxKey.bufferSize,
       defVal: Pref.bufferSize,
       title: '缓冲大小',
-      suffix: 'MB',
+      suffix: 'MiB',
     );
 
 void _showBufferSecDialog(BuildContext context, VoidCallback setState) =>

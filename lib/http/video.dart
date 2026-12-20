@@ -248,6 +248,7 @@ abstract final class VideoHttp {
     String? language,
     bool voiceBalance = false,
     bool fallback = false,
+    CancelToken? cancelToken,
   }) async {
     final dmImgStr = Utils.base64EncodeRandomString(16, 64);
     final dmCoverImgStr = Utils.base64EncodeRandomString(32, 128);
@@ -285,9 +286,11 @@ abstract final class VideoHttp {
     try {
       final res = await Request().get(
         fallback ? videoType.fallbackApi : videoType.api,
+        cancelToken: cancelToken,
         queryParameters: params,
       );
 
+      if (cancelToken?.isCancelled == true) return const Error(null);
       if (res.data['code'] == 0) {
         late PlayUrlModel data;
         switch (videoType) {
@@ -318,6 +321,7 @@ abstract final class VideoHttp {
                 videoType: videoType,
                 language: language,
                 voiceBalance: voiceBalance,
+                cancelToken: cancelToken,
                 fallback: true,
               );
             } else {
@@ -354,6 +358,7 @@ abstract final class VideoHttp {
           videoType: .pgc,
           language: language,
           voiceBalance: voiceBalance,
+          cancelToken: cancelToken,
           fallback: fallback,
         );
       }

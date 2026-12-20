@@ -47,7 +47,10 @@ jobs:
             dart analyze "${files[@]}"
           fi
       - name: Run regression tests
-        run: flutter test --no-pub --reporter expanded
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev
+          flutter test --no-pub --reporter expanded
       - name: Build matched arm64 APKs with the same temporary signing key
         run: |
           git diff --exit-code "$BASE" HEAD -- pubspec.yaml pubspec.lock android lib/scripts

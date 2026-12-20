@@ -141,7 +141,7 @@ abstract final class VideoUtils {
     return VideoDecodeFormatType.fromString(codecs.first);
   }
 
-  static int _findAvailableVideoQuality(
+  static int targetVideoQuality(
     List<VideoItem> videoList,
     List<int>? acceptQuality,
     int preferQuality,
@@ -173,12 +173,17 @@ abstract final class VideoUtils {
   ) {
     assert(videoList.isNotEmpty);
 
-    final targetQuality = _findAvailableVideoQuality(
+    final requested = targetVideoQuality(
       videoList,
       acceptQuality,
       preferQuality,
     );
 
+    // A supplementary request may fail or return fewer streams than
+    // advertised. Select only a quality that actually has a playable URL.
+    final targetQuality = videoList
+        .findTargetMedia((e) => e.id, requested)
+        .id;
     final targetFormat = supportFormats.firstWhere(
       (e) => e.quality == targetQuality,
       orElse: () => supportFormats.first,
@@ -198,7 +203,14 @@ abstract final class VideoUtils {
       orElse: () => targetQaVideoList.first,
     );
 
-    return (targetVideo.id, targetFormat, targetDecode, targetVideo);
+    return (
+      targetVideo.id,
+      targetFormat,
+      targetDecode.codes.any(targetVideo.codecs!.startsWith)
+          ? targetDecode
+          : VideoDecodeFormatType.fromString(targetVideo.codecs!),
+      targetVideo,
+    );
   }
 
   static AudioItem findTargetAudio(

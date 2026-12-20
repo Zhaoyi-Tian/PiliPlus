@@ -44,6 +44,7 @@ import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/medialist/view.dart';
 import 'package:PiliPlus/pages/video/note/view.dart';
+import 'package:PiliPlus/pages/video/play_url_request.dart';
 import 'package:PiliPlus/pages/video/post_panel/view.dart';
 import 'package:PiliPlus/pages/video/send_danmaku/view.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
@@ -66,7 +67,7 @@ import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:collection/collection.dart';
-import 'package:dio/dio.dart' show Options;
+import 'package:dio/dio.dart' show CancelToken, Options;
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart'
     show ExtendedNestedScrollViewState;
 import 'package:flutter/foundation.dart' show kDebugMode, compute;
@@ -719,8 +720,9 @@ class VideoDetailController extends GetxController
   }
 
   Future<void>? initPlayerIfNeeded(bool autoFullScreenFlag) {
+    if (!pageVisible) return null;
     if (_autoPlay.value ||
-        (plPlayerController.preInitPlayer && !plPlayerController.processing) &&
+        plPlayerController.preInitPlayer &&
             (isFileSource
                 ? true
                 : videoPlayerKey.currentState?.mounted == true)) {
@@ -735,6 +737,7 @@ class VideoDetailController extends GetxController
     bool? autoplay,
     bool autoFullScreenFlag = false,
   }) async {
+    final token = playRequest.token;
     Duration? seek = defaultST ?? playedTime;
     if (seek == .zero) seek = null;
     seek ??= getFirstSegment();
@@ -748,6 +751,7 @@ class VideoDetailController extends GetxController
             )
           : NetworkSource(
               videoSource: videoUrl!,
+              videoBitsPerSecond: firstVideo.bandWidth,
               audioSource: audioUrl,
             ),
       seekTo: seek,
@@ -763,6 +767,7 @@ class VideoDetailController extends GetxController
       seasonId: isUgc ? null : seasonId,
       pgcType: isUgc ? null : pgcType,
       videoType: videoType,
+      isCurrent: () => pageVisible && !isClosed && token?.isCancelled != true,
       onInit: () {
         videoState.value = true;
         setSubtitle(vttSubtitlesIndex.value);
@@ -774,7 +779,7 @@ class VideoDetailController extends GetxController
       rotate: _rotate,
     );
 
-    if (isClosed) return;
+    if (!pageVisible || isClosed || token?.isCancelled == true) return;
 
     if (plPlayerController.enableBlock) {
       initSkip();
@@ -793,7 +798,10 @@ class VideoDetailController extends GetxController
     defaultST = null;
   }
 
-  bool isQuerying = false;
+  final playRequest = PlayUrlRequest();
+  bool pageVisible = true;
+  bool get isQuerying => playRequest.pending != null;
+  Future<void>? _qualityRequest;
 
   final languages = Rxn<List<LanguageItem>>();
   final currLang = Rxn<String>();
@@ -807,8 +815,12 @@ class VideoDetailController extends GetxController
     queryVideoUrl(fromReset: true);
   }
 
-  Future<LoadingState<PlayUrlModel>> _getVideoUrl(int quality) {
+  Future<LoadingState<PlayUrlModel>> _getVideoUrl(
+    int quality,
+    CancelToken token,
+  ) {
     return VideoHttp.videoUrl(
+      cancelToken: token,
       cid: cid.value,
       bvid: bvid,
       qn: quality,
@@ -821,13 +833,25 @@ class VideoDetailController extends GetxController
     );
   }
 
-  Future<void> _supplementVideoQualities() async {
-    final quality = data.missingVideoQualityBelowHighest;
-    if (quality == -1) return;
-    final result = await _getVideoUrl(quality);
+  Future<void> _supplementVideoQualities(
+    PlayUrlModel model,
+    int quality,
+    CancelToken token,
+  ) async {
+    final result = await _getVideoUrl(quality, token);
+    if (token.isCancelled) return;
     if (result case Success(:final response)) {
-      data.dash!.video!.merge(response.dash?.video);
+      model.dash?.video?.merge(response.dash?.video);
     }
+  }
+
+  // Keep unrelated quality lookups off the path to the first frame.
+  Future<void>? loadMenuQualities() {
+    final token = playRequest.token;
+    if (token == null || token.isCancelled || isQuerying) return null;
+    final quality = data.missingVideoQualityBelowHighest;
+    if (quality == -1) return null;
+    return _qualityRequest ??= _supplementVideoQualities(data, quality, token);
   }
 
   Volume? volume;
@@ -837,28 +861,32 @@ class VideoDetailController extends GetxController
   Future<void> queryVideoUrl({
     bool fromReset = false,
     bool autoFullScreenFlag = false,
-  }) async {
+  }) {
     if (isFileSource) {
-      return initPlayerIfNeeded(autoFullScreenFlag);
+      return initPlayerIfNeeded(autoFullScreenFlag) ?? Future.value();
     }
-    if (isQuerying) {
-      return;
-    }
-    isQuerying = true;
-    try {
-      await _queryVideoUrl(fromReset, autoFullScreenFlag);
-    } finally {
-      isQuerying = false;
-    }
+    return playRequest.run(
+      (token) => _queryVideoUrl(fromReset, autoFullScreenFlag, token),
+      replace: fromReset,
+    );
   }
 
-  @pragma('vm:prefer-inline')
-  Future<void> _queryVideoUrl(bool fromReset, bool autoFullScreenFlag) async {
+  Future<void> _queryVideoUrl(
+    bool fromReset,
+    bool autoFullScreenFlag,
+    CancelToken token,
+  ) async {
+    _qualityRequest = null;
     if (plPlayerController.enableSponsorBlock && isBlock && !fromReset) {
       querySponsorBlock(bvid: bvid, cid: cid.value);
     }
-    if (PlatformUtils.isMobile || Platform.isLinux) {
-      final isWiFi = await ConnectivityUtils.isWiFi;
+    final checkNetwork = PlatformUtils.isMobile || Platform.isLinux;
+    final (result, isWiFi) = await (
+      _getVideoUrl(VideoQuality.hdrVivid.code, token),
+      checkNetwork ? ConnectivityUtils.isWiFi : Future.value(true),
+    ).wait;
+    if (token.isCancelled) return;
+    if (checkNetwork) {
       if (plPlayerController.cacheVideoQa == null) {
         plPlayerController
           ..cacheVideoQa = isWiFi
@@ -871,11 +899,20 @@ class VideoDetailController extends GetxController
       preferCodecs = isWiFi ? Pref.preferCodecs : Pref.preferCodecsCellular;
     }
 
-    final result = await _getVideoUrl(VideoQuality.hdrVivid.code);
-
     if (result case Success(:final response)) {
+      final streams = response.dash?.video;
+      if (streams != null && streams.isNotEmpty) {
+        final target = VideoUtils.targetVideoQuality(
+          streams,
+          response.acceptQuality,
+          plPlayerController.cacheVideoQa!,
+        );
+        if (!streams.any((stream) => stream.id == target)) {
+          await _supplementVideoQualities(response, target, token);
+          if (token.isCancelled) return;
+        }
+      }
       data = response;
-      if (data.dash != null) await _supplementVideoQualities();
 
       languages.value = data.language?.items;
       currLang.value = data.curLanguage;
@@ -1149,6 +1186,7 @@ class VideoDetailController extends GetxController
   late bool continuePlayingPart = Pref.continuePlayingPart;
 
   Future<void> _queryPlayInfo() async {
+    final token = playRequest.token;
     vttSubtitles.clear();
     vttSubtitlesIndex.value = 0;
     if (plPlayerController.showViewPoints) {
@@ -1160,6 +1198,7 @@ class VideoDetailController extends GetxController
       seasonId: seasonId,
       epId: epId,
     );
+    if (token?.isCancelled == true) return;
     if (res case Success(:final response)) {
       // interactive video
       if (isUgc && graphVersion == null) {
@@ -1268,6 +1307,7 @@ class VideoDetailController extends GetxController
 
   @override
   void onClose() {
+    playRequest.invalidate();
     cid.close();
     if (isFileSource) {
       cacheLocalProgress();
@@ -1285,6 +1325,7 @@ class VideoDetailController extends GetxController
   }
 
   void onReset({bool isStein = false}) {
+    playRequest.invalidate();
     if (isFileSource) {
       cacheLocalProgress();
     }
@@ -1339,10 +1380,12 @@ class VideoDetailController extends GetxController
   late final RxBool showDmTrendChart = true.obs;
 
   Future<void> _getDmTrend() async {
+    final token = playRequest.token;
     dmTrend.value = LoadingState<List<double>>.loading();
     try {
       final res = await Request().get(
         'https://bvc.bilivideo.com/pbp/data',
+        cancelToken: token,
         queryParameters: {
           'aid': aid,
           'bvid': bvid,
@@ -1357,6 +1400,7 @@ class VideoDetailController extends GetxController
           },
         ),
       );
+      if (token?.isCancelled == true) return;
       dynamic json;
       try {
         json = (res.data['modules'] as List).first['params']['data'];
@@ -1371,6 +1415,7 @@ class VideoDetailController extends GetxController
       }
       dmTrend.value = const Error(null);
     } catch (e) {
+      if (token?.isCancelled == true) return;
       dmTrend.value = const Error(null);
       if (kDebugMode) debugPrint('_getDmTrend: $e');
     }

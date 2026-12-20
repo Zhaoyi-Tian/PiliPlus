@@ -218,7 +218,7 @@ class HeaderControlState extends State<HeaderControl>
   AnimationController get toolbarAnimCtr => videoDetailCtr.toolbarAnimCtr;
   late final CommonIntroController introController;
 
-  late final videoInfo = videoDetailCtr.data;
+  PlayUrlModel get videoInfo => videoDetailCtr.data;
   static const subTitleStyle = TextStyle(fontSize: 12);
   static const titleStyle = TextStyle(fontSize: 14);
 
@@ -759,7 +759,7 @@ class HeaderControlState extends State<HeaderControl>
   }
 
   /// 选择画质
-  void showSetVideoQa() {
+  Future<void> showSetVideoQa() async {
     if (videoInfo.dash == null) {
       SmartDialog.showToast('当前视频不支持选择画质');
       return;
@@ -767,6 +767,14 @@ class HeaderControlState extends State<HeaderControl>
     final VideoQuality? currentVideoQa = videoDetailCtr.currentVideoQa.value;
     if (currentVideoQa == null) return;
 
+    final model = videoInfo;
+    final pending = videoDetailCtr.loadMenuQualities();
+    if (pending != null) {
+      await pending;
+      if (!mounted || !identical(model, videoInfo) || videoDetailCtr.isQuerying) {
+        return;
+      }
+    }
     final List<FormatItem> videoFormat = videoInfo.supportFormats!;
     final availableQa = videoInfo.dash!.video!.availableVideoQualities;
 

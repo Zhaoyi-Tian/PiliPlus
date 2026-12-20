@@ -297,20 +297,30 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     plPlayerController!.play();
   }
 
-  /// 未开启自动播放时触发播放
-  Future<void>? handlePlay() {
-    if (!videoDetailController.isFileSource) {
-      if (videoDetailController.isQuerying) {
-        if (kDebugMode) debugPrint('handlePlay: querying');
-        return null;
-      }
-      if (videoDetailController.videoUrl == null ||
-          videoDetailController.audioUrl == null) {
-        if (kDebugMode) {
-          debugPrint('handlePlay: videoUrl/audioUrl not initialized');
+  Future<void>? _queuedPlay;
+
+  /// 未开启自动播放时触发播放。请求尚未结束时保留一次播放意图。
+  Future<void> handlePlay() async {
+    final detail = videoDetailController;
+    if (!detail.isFileSource &&
+        (detail.isQuerying || detail.videoUrl == null || detail.audioUrl == null)) {
+      final pending = detail.playRequest.pending ?? detail.queryVideoUrl();
+      if (identical(_queuedPlay, pending)) return;
+      _queuedPlay = pending;
+      final token = detail.playRequest.token;
+      try {
+        await pending;
+        if (!mounted ||
+            !isShowing ||
+            !identical(_queuedPlay, pending) ||
+            token?.isCancelled == true ||
+            detail.autoPlay ||
+            detail.videoUrl == null ||
+            detail.audioUrl == null) {
+          return;
         }
-        videoDetailController.queryVideoUrl();
-        return null;
+      } finally {
+        if (identical(_queuedPlay, pending)) _queuedPlay = null;
       }
     }
     final plPlayerController = this.plPlayerController =
@@ -377,6 +387,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   void didPushNext() {
     super.didPushNext();
     isShowing = false;
+    _queuedPlay = null;
+    videoDetailController.pageVisible = false;
 
     removeObserverMobile(this);
 
@@ -410,6 +422,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     }
 
     isShowing = true;
+    videoDetailController.pageVisible = true;
 
     addObserverMobile(this);
 
@@ -444,6 +457,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     plPlayerController
       ?..addStatusLister(playerListener)
       ..addPositionListener(positionListener);
+    if (videoDetailController.isQuerying) return;
     if (videoDetailController.autoPlay) {
       videoDetailController.playerInit(
         autoplay: videoDetailController.playerStatus?.isPlaying ?? false,
@@ -651,21 +665,12 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   }
 
   void _overlayPlay() {
-    if (!videoDetailController.isFileSource) {
-      if (videoDetailController.isQuerying) {
-        if (kDebugMode) {
-          debugPrint('handlePlay: querying');
-        }
-        return;
-      }
-      if (videoDetailController.videoUrl == null ||
-          videoDetailController.audioUrl == null) {
-        if (kDebugMode) {
-          debugPrint('handlePlay: videoUrl/audioUrl not initialized');
-        }
-        videoDetailController.queryVideoUrl();
-        return;
-      }
+    if (!videoDetailController.isFileSource &&
+        (videoDetailController.isQuerying ||
+            videoDetailController.videoUrl == null ||
+            videoDetailController.audioUrl == null)) {
+      handlePlay();
+      return;
     }
     if (plPlayerController == null ||
         videoDetailController.playedTime == null) {
