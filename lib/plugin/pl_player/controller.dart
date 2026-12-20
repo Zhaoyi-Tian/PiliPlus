@@ -25,6 +25,7 @@ import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/models/playback_rate_change.dart';
 import 'package:PiliPlus/plugin/pl_player/models/preview_cache.dart';
 import 'package:PiliPlus/plugin/pl_player/models/scrub.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
@@ -741,6 +742,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     int? rotate,
     bool Function()? isCurrent,
   }) {
+    _rateChange.cancel();
+    if (longPressStatus.value) {
+      longPressStatus.value = false;
+      _playbackSpeed.value = lastPlaybackSpeed;
+    }
     _scrubs.reset();
     isSeeking.value = false;
     hasToasted = false;
@@ -1325,28 +1331,33 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  int _rateRequest = 0;
-  bool _changingRate = false;
+  final _rateChange = PlaybackRateChange();
 
-  /// 设置倍速
-  Future<void> setPlaybackSpeed(double speed) async {
-    lastPlaybackSpeed = playbackSpeed;
+  /// A menu or keyboard selection takes precedence over a temporary hold.
+  Future<void> setPlaybackSpeed(double speed) {
+    if (longPressStatus.value) longPressStatus.value = false;
+    return _changePlaybackSpeed(speed);
+  }
 
+  Future<void> _changePlaybackSpeed(double speed, {bool hold = false}) async {
     final player = _videoPlayerController;
-    if (!_changingRate &&
-        speed == player?.state.rate &&
-        (isLive || speed == playbackSpeed)) {
-      return;
+    if (player != null) {
+      if (!_rateChange.changing &&
+          speed == player.state.rate &&
+          (isLive || speed == playbackSpeed)) {
+        return;
+      }
+      final openId = _openId;
+      final applied = await _rateChange.apply(
+        from: playbackSpeed,
+        target: speed,
+        androidVideoHold: hold && Platform.isAndroid && !onlyPlayAudio.value,
+        write: player.setRate,
+      );
+      if (!applied || openId != _openId || player != _videoPlayerController) {
+        return;
+      }
     }
-
-    final request = ++_rateRequest;
-    _changingRate = true;
-    try {
-      await player?.setRate(speed);
-    } finally {
-      if (request == _rateRequest) _changingRate = false;
-    }
-    if (request != _rateRequest || player != _videoPlayerController) return;
     if (!isLive) {
       _playbackSpeed.value = speed;
       if (player != null && dataSource is NetworkSource) {
@@ -1389,6 +1400,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
     _playRequested = false;
     _recovery.interrupt();
+    if (longPressStatus.value) await setLongPressStatus(false);
     await _videoPlayerController?.pause();
     playerStatus = .paused;
 
@@ -1503,27 +1515,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 设置长按倍速状态 live模式下禁用
   Future<void> setLongPressStatus(bool val) async {
-    if (isLive) {
-      return;
-    }
-    if (controlsLock.value) {
-      return;
-    }
-    if (longPressStatus.value == val) {
-      return;
-    }
+    if (isLive || longPressStatus.value == val) return;
     if (val) {
-      if (playerStatus.isPlaying) {
-        longPressStatus.value = val;
-        HapticFeedback.lightImpact();
-        await setPlaybackSpeed(
-          enableAutoLongPressSpeed ? playbackSpeed * 2 : longPressSpeed,
-        );
-      }
+      if (controlsLock.value || !playerStatus.isPlaying) return;
+      lastPlaybackSpeed = playbackSpeed;
+      longPressStatus.value = true;
+      HapticFeedback.lightImpact();
+      await _changePlaybackSpeed(
+        enableAutoLongPressSpeed ? lastPlaybackSpeed * 2 : longPressSpeed,
+        hold: true,
+      );
     } else {
-      // if (kDebugMode) debugPrint('$playbackSpeed');
-      longPressStatus.value = val;
-      await setPlaybackSpeed(lastPlaybackSpeed);
+      // A second press can arrive before the native restore completes.
+      // It must capture the normal rate even if the controls got locked.
+      longPressStatus.value = false;
+      _playbackSpeed.value = lastPlaybackSpeed;
+      await _changePlaybackSpeed(lastPlaybackSpeed);
     }
   }
 
@@ -1816,6 +1823,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     _playerCount = 0;
+    _rateChange.cancel();
     _scrubs.reset();
     _recovery.interrupt();
     if (removeSafeArea) {
