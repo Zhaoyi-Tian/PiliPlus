@@ -207,6 +207,27 @@ abstract final class ImageUtils {
     return src.http2https;
   }
 
+  static final _archiveImage = RegExp(
+    r'^https?://i[0-9]+\.hdslb\.com/bfs/archive/[a-zA-Z0-9_-]+\.(?:jpe?g|png|webp)$',
+    caseSensitive: false,
+  );
+
+  /// Bucket physical pixel widths to reuse cached covers across similar grids.
+  /// Leave signed, already transformed and non-archive URLs untouched.
+  static String? cardCover(String? src, double? pixels, int quality) {
+    if (src == null ||
+        pixels == null ||
+        !pixels.isFinite ||
+        pixels <= 0 ||
+        pixels > 1152 ||
+        quality >= 100 ||
+        !_archiveImage.hasMatch(src)) {
+      return src;
+    }
+    final width = (pixels / 96).ceil() * 96;
+    return '$src@${width}w.webp';
+  }
+
   static final _thumbRegex = RegExp(
     r'(@(\d+[a-z]_?)*)(\..*)?$',
     caseSensitive: false,

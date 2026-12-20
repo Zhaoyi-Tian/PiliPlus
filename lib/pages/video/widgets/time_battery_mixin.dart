@@ -93,12 +93,18 @@ mixin TimeBatteryMixin<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
-  void _getTime([_]) {
+  void _getTime() {
     if (!mounted) {
       _stopClockTimer();
       return;
     }
-    _now.value = _format.format(DateTime.now());
+    final now = DateTime.now();
+    _now.value = _format.format(now);
+    // Only HH:mm is visible. Re-align after every tick, including resume.
+    _clockTimer = Timer(
+      Duration(milliseconds: 60000 - now.second * 1000 - now.millisecond),
+      _getTime,
+    );
   }
 
   void _startClockTimer() {
@@ -106,7 +112,6 @@ mixin TimeBatteryMixin<T extends StatefulWidget> on State<T> {
     if (_clockTimer != null) return;
     _getTime();
     if (kDebugMode) logger.i('_startClockTimer');
-    _clockTimer ??= Timer.periodic(const Duration(seconds: 1), _getTime);
   }
 
   void _stopClockTimer() {

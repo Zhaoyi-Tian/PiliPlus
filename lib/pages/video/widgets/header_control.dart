@@ -771,7 +771,9 @@ class HeaderControlState extends State<HeaderControl>
     final pending = videoDetailCtr.loadMenuQualities();
     if (pending != null) {
       await pending;
-      if (!mounted || !identical(model, videoInfo) || videoDetailCtr.isQuerying) {
+      if (!mounted ||
+          !identical(model, videoInfo) ||
+          videoDetailCtr.isQuerying) {
         return;
       }
     }

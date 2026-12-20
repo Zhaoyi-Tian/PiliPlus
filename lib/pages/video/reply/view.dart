@@ -173,6 +173,12 @@ class _VideoReplyPanelState extends State<VideoReplyPanel>
               if (index == response.length) {
                 return buildFooter();
               } else {
+                if (index == response.length - 3 &&
+                    response.length > 6 &&
+                    controller.foldCard == null &&
+                    !controller.isEnd) {
+                  controller.onLoadMore();
+                }
                 final item = response[index];
                 final child = ReplyItemGrpc(
                   replyItem: item,

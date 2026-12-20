@@ -18,7 +18,7 @@ abstract final class VodBuffer {
       final bytes = videoBitsPerSecond != null && videoBitsPerSecond > 0
           ? videoBitsPerSecond / 8 * speed * 5 * 1.1
           : baseBytes * speed;
-      ahead = bytes.ceil().clamp(baseBytes, 32 * _mib);
+      ahead = bytes.round().clamp(baseBytes, 32 * _mib);
     }
     return {
       'cache': 'yes',

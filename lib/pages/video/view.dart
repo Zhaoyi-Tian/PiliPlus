@@ -303,7 +303,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   Future<void> handlePlay() async {
     final detail = videoDetailController;
     if (!detail.isFileSource &&
-        (detail.isQuerying || detail.videoUrl == null || detail.audioUrl == null)) {
+        (detail.isQuerying ||
+            detail.videoUrl == null ||
+            detail.audioUrl == null)) {
       final pending = detail.playRequest.pending ?? detail.queryVideoUrl();
       if (identical(_queuedPlay, pending)) return;
       _queuedPlay = pending;

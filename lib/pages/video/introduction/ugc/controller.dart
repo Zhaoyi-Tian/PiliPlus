@@ -105,7 +105,9 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
   @override
   Future<void> queryVideoIntro() async {
     queryVideoTags();
-    final res = await VideoHttp.videoIntro(bvid: bvid);
+    final requestedBvid = bvid;
+    final res = await VideoHttp.videoIntro(bvid: requestedBvid);
+    if (isClosed || requestedBvid != bvid) return;
     if (res case Success(:final response)) {
       if (response.redirectUrl != null &&
           videoDetailCtr.epId == null &&
@@ -515,12 +517,15 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
     }
   }
 
+  int _episodeRequest = 0;
+
   // 修改分P或番剧分集
   @override
   Future<bool> onChangeEpisode(
     BaseEpisodeItem episode, {
     bool isStein = false,
   }) async {
+    final request = ++_episodeRequest;
     try {
       final String bvid = episode.bvid ?? this.bvid;
       final int aid = episode.aid ?? IdUtils.bv2av(bvid);
@@ -533,7 +538,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
           dimension = res.dimension;
         }
       }
-      if (cid == null) {
+      if (cid == null || isClosed || request != _episodeRequest) {
         return false;
       }
 

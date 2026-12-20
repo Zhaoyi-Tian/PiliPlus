@@ -83,7 +83,7 @@ class SliverGridDelegateWithExtentAndRatio extends SliverGridDelegate {
     return true;
   }
 
-  SliverGridLayout? layoutCache;
+  SliverGridRegularTileLayout? layoutCache;
   double? crossAxisExtentCache;
 
   @override

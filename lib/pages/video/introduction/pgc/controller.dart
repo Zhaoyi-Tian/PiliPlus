@@ -271,23 +271,26 @@ class PgcIntroController extends CommonIntroController {
     }
   }
 
+  int _episodeRequest = 0;
+
   // 修改分P或番剧分集
   @override
   Future<bool> onChangeEpisode(
     BaseEpisodeItem episode, {
     PgcEpisodeType? episodeType,
   }) async {
+    final request = ++_episodeRequest;
     try {
-      if (episodeType != null) {
-        this.episodeType = episodeType;
-      }
       final int epId = episode.epId ?? episode.id!;
       final String bvid = episode.bvid ?? this.bvid;
       final int aid = episode.aid ?? IdUtils.bv2av(bvid);
       final int? cid =
           episode.cid ?? await SearchHttp.ab2c(aid: aid, bvid: bvid);
-      if (cid == null) {
+      if (cid == null || isClosed || request != _episodeRequest) {
         return false;
+      }
+      if (episodeType != null) {
+        this.episodeType = episodeType;
       }
       final String? cover = episode.cover;
 

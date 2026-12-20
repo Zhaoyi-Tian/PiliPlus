@@ -181,9 +181,7 @@ abstract final class VideoUtils {
 
     // A supplementary request may fail or return fewer streams than
     // advertised. Select only a quality that actually has a playable URL.
-    final targetQuality = videoList
-        .findTargetMedia((e) => e.id, requested)
-        .id;
+    final targetQuality = videoList.findTargetMedia((e) => e.id, requested).id;
     final targetFormat = supportFormats.firstWhere(
       (e) => e.quality == targetQuality,
       orElse: () => supportFormats.first,

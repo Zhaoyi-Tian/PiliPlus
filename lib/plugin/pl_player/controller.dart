@@ -2,7 +2,6 @@ import 'dart:async' show StreamSubscription, Timer;
 import 'dart:convert' show ascii, utf8;
 import 'dart:io' show Platform;
 import 'dart:math' show max, min;
-import 'dart:ui' as ui;
 
 import 'package:PiliPlus/common/assets.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
@@ -26,6 +25,7 @@ import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/models/preview_cache.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
@@ -905,7 +905,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Map<String, String> _vodBuffer(NetworkSource source, double speed) =>
       Pref.initBuffer(
         speed,
-        onlyPlayAudio.value ? 1 : source.videoBitsPerSecond,
+        source.videoBitsPerSecond,
+        onlyPlayAudio.value,
       );
 
   late final liveBuffer = Pref.initLiveBuffer();
@@ -1220,17 +1221,28 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
+  int _rateRequest = 0;
+  bool _changingRate = false;
+
   /// 设置倍速
   Future<void> setPlaybackSpeed(double speed) async {
     lastPlaybackSpeed = playbackSpeed;
 
     final player = _videoPlayerController;
-    if (speed == player?.state.rate && (isLive || speed == playbackSpeed)) {
+    if (!_changingRate &&
+        speed == player?.state.rate &&
+        (isLive || speed == playbackSpeed)) {
       return;
     }
 
-    await player?.setRate(speed);
-    if (player != _videoPlayerController) return;
+    final request = ++_rateRequest;
+    _changingRate = true;
+    try {
+      await player?.setRate(speed);
+    } finally {
+      if (request == _rateRequest) _changingRate = false;
+    }
+    if (request != _rateRequest || player != _videoPlayerController) return;
     if (!isLive) {
       _playbackSpeed.value = speed;
       if (player != null && dataSource is NetworkSource) {
@@ -1762,7 +1774,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  late final Map<String, ui.Image?> previewCache = {};
+  late final previewCache = PreviewCache();
+  int _shotGeneration = 0;
   LoadingState<VideoShotData>? videoShot;
   double? hoverDx;
   late final RxBool showPreview = false.obs;
@@ -1777,10 +1790,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
     if (videoShot case Success(:final response)) {
       showPreview.value = true;
-      final index = max(
-        0,
-        (response.index.where((item) => item <= seconds).length - 2),
-      );
+      final index = response.frameAt(seconds);
       if (previewIndex.value != index) {
         previewIndex.value = index;
       } else if (hoverDx != null) {
@@ -1804,14 +1814,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     hidePreview();
     previewIndex.value = null;
     videoShot = null;
-    for (final i in previewCache.values) {
-      i?.dispose();
-    }
+    _shotGeneration++;
     previewCache.clear();
   }
 
   Future<void> getVideoShot() async {
-    videoShot = await VideoHttp.videoshot(bvid: bvid, cid: cid!);
+    final generation = _shotGeneration;
+    final shot = await VideoHttp.videoshot(bvid: bvid, cid: cid!);
+    if (generation == _shotGeneration) videoShot = shot;
   }
 
   int _screenshotState = 0;

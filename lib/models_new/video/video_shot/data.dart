@@ -11,6 +11,22 @@ class VideoShotData {
   List<String> image;
   List<int> index;
 
+  // Upper bound preserves repeated timestamps and the two leading entries
+  // in the videoshot index without scanning the entire video on every move.
+  int frameAt(int seconds) {
+    var lo = 0;
+    var hi = index.length;
+    while (lo < hi) {
+      final mid = (lo + hi) ~/ 2;
+      if (index[mid] <= seconds) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo < 2 ? 0 : lo - 2;
+  }
+
   VideoShotData({
     this.pvdata,
     required this.imgXLen,

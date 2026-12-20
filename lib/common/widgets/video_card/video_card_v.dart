@@ -12,7 +12,9 @@ import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/extension/dimension_ext.dart';
+import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -23,10 +25,12 @@ import 'package:material_ui/material_ui.dart';
 class VideoCardV extends StatelessWidget {
   final BaseRcmdVideoItemModel videoItem;
   final VoidCallback? onRemove;
+  final double? coverPixels;
 
   const VideoCardV({
     super.key,
     required this.videoItem,
+    this.coverPixels,
     this.onRemove,
   });
 
@@ -81,6 +85,7 @@ class VideoCardV extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fling = Scrollable.recommendDeferredLoadingForContext(context);
     void onLongPress() => imageSaveDialog(
       title: videoItem.title,
       cover: videoItem.cover,
@@ -104,7 +109,14 @@ class VideoCardV extends StatelessWidget {
                     AspectRatio(
                       aspectRatio: Style.aspectRatio,
                       child: NetworkImgLayer.adaptive(
-                        src: videoItem.cover,
+                        src: ImageUtils.cardCover(
+                          videoItem.cover,
+                          coverPixels,
+                          GlobalData().imgQuality,
+                        ),
+                        fadeInDuration: fling
+                            ? Duration.zero
+                            : const Duration(milliseconds: 120),
                         borderRadius: const .vertical(top: .circular(12)),
                       ),
                     ),

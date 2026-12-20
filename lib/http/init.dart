@@ -118,10 +118,10 @@ class Request {
   static Timer? _networkChangeDebounce;
 
   static void _onConnectivityChanged(List<ConnectivityResult> result) {
-    if (listEquals(result, const [ConnectivityResult.none])) {
+    _networkChangeDebounce?.cancel();
+    if (result.isEmpty || listEquals(result, const [ConnectivityResult.none])) {
       return;
     }
-    _networkChangeDebounce?.cancel();
     _networkChangeDebounce = Timer(
       const Duration(milliseconds: 500),
       _resetAdaptersForNetworkChange,
@@ -129,7 +129,10 @@ class Request {
   }
 
   static void _watchConnectivity() {
-    Connectivity().onConnectivityChanged.skip(1).listen(_onConnectivityChanged);
+    Connectivity().onConnectivityChanged
+        .distinct((a, b) => a.length == b.length && a.every(b.contains))
+        .skip(1)
+        .listen(_onConnectivityChanged, onError: (Object _) {});
   }
 
   static (IOHttpClientAdapter, ConnectionManager?) _createPool() {
@@ -183,16 +186,19 @@ class Request {
   static void _resetAdaptersForNetworkChange() {
     try {
       final (h11, connectionManager) = _createPool();
+      // Route new Android requests through fresh sockets after a handover.
+      // Let pending requests finish, including downloads and non-idempotent POSTs.
+      final force = !Platform.isAndroid;
       if (connectionManager != null) {
         (dio.httpClientAdapter as Http2Adapter)
-          ..connectionManager.close(force: true)
+          ..connectionManager.close(force: force)
           ..connectionManager = connectionManager
-          ..fallbackAdapter.close(force: true)
+          ..fallbackAdapter.close(force: force)
           ..fallbackAdapter = h11;
         _http11Dio?.httpClientAdapter = h11;
       } else {
         dio
-          ..httpClientAdapter.close(force: true)
+          ..httpClientAdapter.close(force: force)
           ..httpClientAdapter = h11;
       }
     } catch (_) {}
@@ -251,7 +257,7 @@ class Request {
         return status != null && status >= 200 && status < 300;
       };
 
-    if (Platform.isIOS) _watchConnectivity();
+    if (Platform.isIOS || Platform.isAndroid) _watchConnectivity();
   }
 
   /*

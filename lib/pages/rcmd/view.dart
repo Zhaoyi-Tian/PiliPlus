@@ -92,7 +92,20 @@ class _RcmdPageState extends State<RcmdPage>
             ? SliverGrid.builder(
                 gridDelegate: gridDelegate,
                 itemBuilder: (context, index) {
-                  if (index == response.length - 1) {
+                  final layout = gridDelegate.layoutCache;
+                  final pixels = layout == null
+                      ? null
+                      : layout.childCrossAxisExtent *
+                            MediaQuery.devicePixelRatioOf(context);
+                  final count = response.length +
+                      (controller.lastRefreshAt == null ? 0 : 1);
+                  final lead = 2 * (layout?.crossAxisCount ?? 1);
+                  // Start two rows early during a scroll. Keep the last item
+                  // as a fallback for short lists and failed requests.
+                  if (index == count - 1 ||
+                      (index == count - lead - 1 &&
+                          controller.scrollController.hasClients &&
+                          controller.scrollController.position.pixels > 0)) {
                     controller.onLoadMore();
                   }
                   if (controller.lastRefreshAt != null) {
@@ -120,6 +133,7 @@ class _RcmdPageState extends State<RcmdPage>
                         ? index - 1
                         : index;
                     return VideoCardV(
+                      coverPixels: pixels,
                       videoItem: response[actualIndex],
                       onRemove: () {
                         if (controller.lastRefreshAt != null &&
@@ -134,6 +148,7 @@ class _RcmdPageState extends State<RcmdPage>
                     );
                   } else {
                     return VideoCardV(
+                      coverPixels: pixels,
                       videoItem: response[index],
                       onRemove: () => controller.loadingState
                         ..value.data!.removeAt(index)

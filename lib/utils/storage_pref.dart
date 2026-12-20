@@ -855,10 +855,11 @@ abstract final class Pref {
   static Map<String, String> initBuffer([
     double playbackSpeed = 1.0,
     int? videoBitsPerSecond,
+    bool audioOnly = false,
   ]) => VodBuffer.options(
     speed: playbackSpeed,
     seconds: bufferSec,
-    manualMiB: manualBufferSize,
+    manualMiB: audioOnly ? bufferSize : manualBufferSize,
     videoBitsPerSecond: videoBitsPerSecond,
   );
 
