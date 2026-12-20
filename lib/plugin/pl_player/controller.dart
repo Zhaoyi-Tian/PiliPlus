@@ -27,6 +27,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/models/preview_cache.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
+import 'package:PiliPlus/plugin/pl_player/models/vod_probe.dart';
 import 'package:PiliPlus/plugin/pl_player/models/vod_recovery.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
@@ -991,6 +992,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final stalledAt = player.state.position;
     final audioOnly = onlyPlayAudio.value;
     final alternate = source.alternate(audioOnly: audioOnly);
+    final mirror = audioOnly ? source.backupAudio : source.backupVideo;
+    // A slow read is not a transport failure. Keep the existing stream when
+    // the selected track has no alternative or a custom proxy is configured.
+    if (!transportError && (mirror == null || Pref.enableSystemProxy)) return;
     bool current() =>
         id == _openId &&
         _playerCount > 0 &&
@@ -1005,6 +1010,16 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _recovery.schedule(
       transportError: transportError,
       alternate: alternate != null,
+      checkAlternate: mirror == null
+          ? null
+          : () => VodProbe.check(
+              uri: Uri.parse(mirror),
+              userAgent: BrowserUa.pc,
+              referer: HttpString.baseUrl,
+              bytesPerSecond: audioOnly
+                  ? 0.0
+                  : (source.videoBitsPerSecond ?? 0) * playbackSpeed / 8,
+            ),
       stillStalled: () =>
           current() &&
           isBuffering.value &&

@@ -6,12 +6,15 @@ class VodRecovery {
   Timer? _timer;
   bool _transportError = false;
   bool _used = false;
+  bool _probed = false;
+  int _epoch = 0;
   Duration? _firstPosition;
   bool _advanced = false;
 
   void reset() {
     interrupt();
     _used = false;
+    _probed = false;
   }
 
   void interrupt() {
@@ -21,6 +24,7 @@ class VodRecovery {
   }
 
   void cancel() {
+    _epoch++;
     _timer?.cancel();
     _timer = null;
   }
@@ -37,9 +41,12 @@ class VodRecovery {
     required bool transportError,
     required bool alternate,
     required bool Function() stillStalled,
+    Future<bool> Function()? checkAlternate,
     required Future<void> Function() reopen,
   }) {
-    if (_used || (!transportError && (!alternate || !_advanced))) return;
+    if (_used || (!transportError && (_probed || !alternate || !_advanced))) {
+      return;
+    }
     if (_timer != null) {
       // An explicit error can shorten the grace period for a slow stream.
       if (!transportError || _transportError) return;
@@ -49,9 +56,18 @@ class VodRecovery {
     final delay = transportError && alternate
         ? const Duration(milliseconds: 900)
         : const Duration(seconds: 3);
-    _timer = Timer(delay, () {
+    final epoch = ++_epoch;
+    _timer = Timer(delay, () async {
       _timer = null;
       if (!stillStalled()) return;
+      if (!transportError && checkAlternate != null) {
+        _probed = true;
+        // A pause, seek, recovered primary, explicit error or a different
+        // video invalidates even a successful in-flight probe.
+        if (!await checkAlternate() || _epoch != epoch || !stillStalled()) {
+          return;
+        }
+      }
       _used = true;
       unawaited(reopen());
     });

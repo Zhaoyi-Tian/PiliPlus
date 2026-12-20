@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:PiliPlus/plugin/pl_player/models/vod_recovery.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,10 +14,15 @@ void main() {
     stalled = true;
   });
 
-  void schedule({bool error = false, bool alternate = true}) {
+  void schedule({
+    bool error = false,
+    bool alternate = true,
+    Future<bool> Function()? probe,
+  }) {
     recovery.schedule(
       transportError: error,
       alternate: alternate,
+      checkAlternate: probe,
       stillStalled: () => stalled,
       reopen: () {
         attempts++;
@@ -30,7 +37,9 @@ void main() {
       ..progress(const Duration(seconds: 179));
   }
 
-  testWidgets('slow reads must follow playback and have a mirror', (tester) async {
+  testWidgets('slow reads must follow playback and have a mirror', (
+    tester,
+  ) async {
     recovery.progress(const Duration(seconds: 178));
     schedule();
     await tester.pump(const Duration(seconds: 8));
@@ -70,7 +79,9 @@ void main() {
     expect(attempts, 0);
   });
 
-  testWidgets('a resumed stream keeps its retry for a later stall', (tester) async {
+  testWidgets('a resumed stream keeps its retry for a later stall', (
+    tester,
+  ) async {
     play();
     schedule();
     recovery.cancel();
@@ -86,6 +97,63 @@ void main() {
     expect(attempts, 1);
   });
 
+  testWidgets('a slow mirror keeps the original and limits probing', (
+    tester,
+  ) async {
+    play();
+    var probes = 0;
+    Future<bool> slow() {
+      probes++;
+      return Future.value(false);
+    }
+
+    schedule(probe: slow);
+    await tester.pump(const Duration(seconds: 4));
+    schedule(probe: slow);
+    await tester.pump(const Duration(seconds: 4));
+    expect(probes, 1);
+    expect(attempts, 0);
+    schedule(error: true);
+    await tester.pump(const Duration(seconds: 1));
+    expect(attempts, 1);
+  });
+
+  testWidgets('only a still-stalled player uses a responsive mirror', (
+    tester,
+  ) async {
+    play();
+    final response = Completer<bool>();
+    schedule(probe: () => response.future);
+    await tester.pump(const Duration(seconds: 3));
+    expect(attempts, 0);
+    stalled = false;
+    response.complete(true);
+    await tester.pump();
+    expect(attempts, 0);
+    stalled = true;
+    recovery.reset();
+    play();
+    schedule(probe: () => Future.value(true));
+    await tester.pump(const Duration(seconds: 3));
+    expect(attempts, 1);
+  });
+
+  testWidgets('late probes are ignored after a new open or cancellation', (
+    tester,
+  ) async {
+    for (final stop in [recovery.reset, recovery.interrupt, recovery.cancel]) {
+      recovery.reset();
+      play();
+      final response = Completer<bool>();
+      schedule(probe: () => response.future);
+      await tester.pump(const Duration(seconds: 3));
+      stop();
+      response.complete(true);
+      await tester.pump();
+      expect(attempts, 0);
+    }
+  });
+
   testWidgets('an explicit error with a mirror acts sooner', (tester) async {
     play();
     schedule();
@@ -96,7 +164,9 @@ void main() {
     expect(attempts, 1);
   });
 
-  testWidgets('a failed connection without a mirror waits three seconds', (tester) async {
+  testWidgets('a failed connection without a mirror waits three seconds', (
+    tester,
+  ) async {
     schedule(error: true, alternate: false);
     await tester.pump(const Duration(milliseconds: 2999));
     expect(attempts, 0);
