@@ -1,0 +1,72 @@
+name: Android performance comparison
+
+on:
+  push:
+    branches: [codex/android-performance]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-performance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: github.repository == 'Zhaoyi-Tian/PiliPlus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE: 72422c23d816e7d0b227f43f8917b04a1e2c2dd2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            android/*.gradle*
+            android/**/gradle-wrapper.properties
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          cache: true
+      - name: Patch Flutter and resolve dependencies
+        shell: pwsh
+        run: lib/scripts/patch.ps1 android
+      - name: Check changed Dart files
+        run: |
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMR "$BASE" HEAD -- '*.dart')
+          if (( ${#files[@]} )); then
+            dart format --output=none "${files[@]}"
+            dart analyze "${files[@]}"
+          fi
+      - name: Run regression tests
+        run: flutter test --no-pub --reporter expanded
+      - name: Build matched arm64 APKs with the same temporary signing key
+        run: |
+          git diff --exit-code "$BASE" HEAD -- pubspec.yaml pubspec.lock android lib/scripts
+          mkdir comparison
+          build_apk() {
+            flutter build apk --release --target-platform android-arm64 \
+              --android-project-arg dev=1 --no-pub
+            cp build/app/outputs/flutter-apk/app-release.apk "comparison/$1.apk"
+          }
+          git restore --source="$BASE" -- lib
+          build_apk baseline
+          git restore --source=HEAD -- lib
+          build_apk optimized
+          cd comparison
+          sha256sum *.apk | tee SHA256SUMS
+          printf 'baseline %s\noptimized %s\n' "$BASE" "$GITHUB_SHA" > revisions.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: piliplus-arm64-comparison
+          path: comparison/
+          if-no-files-found: error
+          retention-days: 3
