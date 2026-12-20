@@ -270,6 +270,7 @@ class _VideoShotImageState extends State<VideoShotImage> {
     _image?.dispose();
     _image = cache.acquire(url);
     if (_image != null) {
+      cache.dropWaiting();
       _initSizeIfNeeded();
       return;
     }

@@ -8,6 +8,7 @@ abstract final class VodBuffer {
     required double seconds,
     required double? manualMiB,
     int? videoBitsPerSecond,
+    bool afterSeek = false,
   }) {
     final mediaSeconds = seconds * speed;
     final baseBytes = ((manualMiB ?? defaultMiB) * _mib).round();
@@ -20,12 +21,23 @@ abstract final class VodBuffer {
           : baseBytes * speed;
       ahead = bytes.round().clamp(baseBytes, 32 * _mib);
     }
+    var behind = baseBytes;
+    if (afterSeek &&
+        manualMiB == null &&
+        videoBitsPerSecond != null &&
+        videoBitsPerSecond > 0) {
+      // Reserve nearby media for subsequent scrubs only. Keep initial
+      // playback and manually configured byte limits unchanged.
+      final nearby = (videoBitsPerSecond / 8 * 5.5).round();
+      if (speed <= 1) ahead = nearby.clamp(baseBytes, 12 * _mib);
+      behind = nearby.clamp(baseBytes, 8 * _mib);
+    }
     return {
       'cache': 'yes',
       'cache-secs': mediaSeconds.toStringAsFixed(3),
       'demuxer-hysteresis-secs': (mediaSeconds / 1.5).toStringAsFixed(3),
       'demuxer-max-bytes': '$ahead',
-      'demuxer-max-back-bytes': '$baseBytes',
+      'demuxer-max-back-bytes': '$behind',
     };
   }
 }

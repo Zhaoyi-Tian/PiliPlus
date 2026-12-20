@@ -29,6 +29,25 @@ void main() {
     expect(options(0.5)['demuxer-max-bytes'], '${4 * mib}');
   });
 
+  test('nearby seek cache uses bounded compressed media bytes', () {
+    Map<String, String> seekOptions(double speed, int? bps, [double? manual]) =>
+        VodBuffer.options(
+          speed: speed,
+          seconds: 16,
+          manualMiB: manual,
+          videoBitsPerSecond: bps,
+          afterSeek: true,
+        );
+    final seek = seekOptions(1, 16000000);
+    expect(seek['demuxer-max-bytes'], '11000000');
+    expect(seek['demuxer-max-back-bytes'], '${8 * mib}');
+    expect(seekOptions(1, 64000000)['demuxer-max-bytes'], '${12 * mib}');
+    expect(seekOptions(3, 16000000)['demuxer-max-bytes'], '33000000');
+    expect(seekOptions(1, null), options(1));
+    expect(seekOptions(1, 2000000), options(1));
+    expect(seekOptions(3, 16000000, 2.5), options(3, manual: 2.5));
+  });
+
   test('explicit limits win even when set to the default value', () {
     for (final size in [2.5, 4.0, 64.0]) {
       final fast = options(3, bps: 16000000, manual: size);

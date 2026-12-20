@@ -748,6 +748,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         this.width = width;
         this.height = height;
         this.dataSource = dataSource;
+        _afterSeek = false;
         _autoPlay = autoplay;
         // 初始化数据加载状态
         dataStatus.value = DataStatus.loading;
@@ -905,12 +906,27 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     return player;
   }
 
+  bool _afterSeek = false;
+
   Map<String, String> _vodBuffer(NetworkSource source, double speed) =>
       Pref.initBuffer(
         speed,
         source.videoBitsPerSecond,
         onlyPlayAudio.value,
+        _afterSeek,
       );
+
+  void _applyVodBuffer(Player player, NetworkSource source, double speed) {
+    final options = _vodBuffer(source, speed);
+    for (final key in const [
+      'demuxer-max-bytes',
+      'demuxer-max-back-bytes',
+      'cache-secs',
+      'demuxer-hysteresis-secs',
+    ]) {
+      player.setProperty(key, options[key]!);
+    }
+  }
 
   late final liveBuffer = Pref.initLiveBuffer();
 
@@ -1287,8 +1303,22 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
     danmakuController?.clear();
     try {
-      await _videoPlayerController?.seek(position);
+      final player = _videoPlayerController;
+      if (player == null) return;
+      final id = _openId;
+      await player.seek(position);
+      if (id != _openId || player != _videoPlayerController) return;
       _updateIOSPip(position);
+      if (!_afterSeek &&
+          Platform.isAndroid &&
+          !isLive &&
+          !onlyPlayAudio.value &&
+          position > Duration.zero &&
+          dataSource is NetworkSource &&
+          Pref.manualBufferSize == null) {
+        _afterSeek = true;
+        _applyVodBuffer(player, dataSource as NetworkSource, playbackSpeed);
+      }
     } catch (e) {
       if (kDebugMode) debugPrint('seek failed: $e');
     }
@@ -1320,14 +1350,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       _playbackSpeed.value = speed;
       if (player != null && dataSource is NetworkSource) {
         // Long press changes rate without re-opening the current media.
-        final options = _vodBuffer(dataSource as NetworkSource, speed);
-        for (final key in const [
-          'demuxer-max-bytes',
-          'cache-secs',
-          'demuxer-hysteresis-secs',
-        ]) {
-          player.setProperty(key, options[key]!);
-        }
+        _applyVodBuffer(player, dataSource as NetworkSource, speed);
       }
     }
     _updatePlaybackState();
@@ -1855,6 +1878,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   late final previewCache = PreviewCache();
   int _shotGeneration = 0;
+  int? _previewSeconds;
   LoadingState<VideoShotData>? videoShot;
   double? hoverDx;
   late final RxBool showPreview = false.obs;
@@ -1862,12 +1886,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   late final previewIndex = RxnInt();
 
   void updatePreviewIndex(int seconds) {
+    _previewSeconds = seconds;
     if (videoShot == null) {
       videoShot = LoadingState.loading();
       getVideoShot();
       return;
     }
     if (videoShot case Success(:final response)) {
+      if (response.image.isEmpty || response.totalPerImage <= 0) return;
       showPreview.value = true;
       final index = response.frameAt(seconds);
       if (previewIndex.value != index) {
@@ -1885,6 +1911,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   void hidePreview() {
+    _previewSeconds = null;
+    previewCache.dropWaiting();
     hoverDx = null;
     showPreview.value = false;
   }
@@ -1900,7 +1928,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   Future<void> getVideoShot() async {
     final generation = _shotGeneration;
     final shot = await VideoHttp.videoshot(bvid: bvid, cid: cid!);
-    if (generation == _shotGeneration) videoShot = shot;
+    if (generation != _shotGeneration) return;
+    videoShot = shot;
+    // A stationary finger may not generate a second update after metadata arrives.
+    if (_previewSeconds case final seconds?) updatePreviewIndex(seconds);
   }
 
   int _screenshotState = 0;

@@ -856,11 +856,13 @@ abstract final class Pref {
     double playbackSpeed = 1.0,
     int? videoBitsPerSecond,
     bool audioOnly = false,
+    bool afterSeek = false,
   ]) => VodBuffer.options(
     speed: playbackSpeed,
     seconds: bufferSec,
     manualMiB: audioOnly ? bufferSize : manualBufferSize,
     videoBitsPerSecond: videoBitsPerSecond,
+    afterSeek: afterSeek,
   );
 
   static Map<String, String> initLiveBuffer() {

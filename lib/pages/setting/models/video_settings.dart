@@ -147,7 +147,7 @@ List<SettingsModel> get videoSettings => [
     title: '缓冲大小',
     leading: const Icon(Icons.storage_outlined),
     getSubtitle: () => Pref.manualBufferSize == null
-        ? '自动。点播默认前后各 4 MiB，倍速播放时根据码率增加前向缓冲，最多 32 MiB'
+        ? '自动。点播默认前后各 4 MiB，倍速前向最多 32 MiB。安卓拖动后按码率保留附近片段，后向最多 8 MiB'
         : '手动。点播前向和后向缓冲各 ${Pref.bufferSize} MiB，倍速时保持不变',
     onTap: _showBufferSizeDialog,
   ),

@@ -46,6 +46,33 @@ void main() {
     visible.dispose();
   });
 
+  test('fast scrub fetches only the running and latest sheets', () async {
+    final cache = PreviewCache();
+    final pending = Completer<ui.Image>();
+    final first = cache.load('a', (_) => pending.future);
+    final skipped = cache.load('b', (_) => fail('outdated'));
+    final last = cache.load('c', _image);
+    await skipped;
+    expect(cache.load('c', (_) => fail('duplicate')), same(last));
+    pending.complete(await _image('a'));
+    await Future.wait([first, last]);
+    final image = cache.acquire('c')!;
+    expect(cache.acquire('b'), isNull);
+    image.dispose();
+    cache.clear();
+  });
+
+  test('release discards waiting preview work', () async {
+    final cache = PreviewCache();
+    final pending = Completer<ui.Image?>();
+    final first = cache.load('a', (_) => pending.future);
+    final skipped = cache.load('b', (_) => fail('late preview'));
+    cache.dropWaiting();
+    pending.complete(null);
+    await Future.wait([first, skipped]);
+    cache.clear();
+  });
+
   test('clear during a load discards only the old generation', () async {
     final cache = PreviewCache();
     final request = Completer<ui.Image>();
