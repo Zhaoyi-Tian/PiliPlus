@@ -19,7 +19,9 @@ class ScrubQueue {
   ScrubQueue(this._seek);
 
   final Future<void> Function(Duration) _seek;
-  static const window = Duration(milliseconds: 220);
+  // A single release has zero added delay. During repeated releases wait
+  // for one quiet interval, so a periodic timer cannot seek mid-burst.
+  static const window = Duration(milliseconds: 90);
   Timer? _timer;
   int _generation = 0;
   bool _dragging = false;
@@ -28,6 +30,8 @@ class ScrubQueue {
   Duration? _sent;
 
   Duration? get pending => _pending;
+  // The player can still be reporting the position before the last seek.
+  Duration? get dragOrigin => _pending ?? _sent;
 
   void begin() {
     _dragging = true;
@@ -37,6 +41,7 @@ class ScrubQueue {
     _dragging = false;
     if (target != null) {
       _pending = _sent == target ? null : target;
+      if (_timer != null) _restartWindow();
     }
     _flush();
   }
@@ -50,10 +55,7 @@ class ScrubQueue {
     _sent = target;
     _busy = true;
     final generation = _generation;
-    _timer = Timer(window, () {
-      _timer = null;
-      _flush();
-    });
+    _restartWindow();
     unawaited(
       _seek(target).whenComplete(() {
         if (generation == _generation) {
@@ -62,6 +64,14 @@ class ScrubQueue {
         }
       }),
     );
+  }
+
+  void _restartWindow() {
+    _timer?.cancel();
+    _timer = Timer(window, () {
+      _timer = null;
+      _flush();
+    });
   }
 
   void reset() {

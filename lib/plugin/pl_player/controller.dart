@@ -90,7 +90,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   late final _scrubs = ScrubQueue(_seekNative);
   int get scrubStartMs =>
-      _scrubs.pending?.inMilliseconds ?? positionInMilliseconds;
+      _scrubs.dragOrigin?.inMilliseconds ?? positionInMilliseconds;
   bool hasToasted = false;
   final RxBool isSeeking = false.obs;
 

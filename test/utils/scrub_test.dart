@@ -76,13 +76,32 @@ void main() {
         queue.finish(Duration(seconds: i));
       }
       queue.finish(last);
-      await tester.pump(const Duration(milliseconds: 219));
+      await tester.pump(ScrubQueue.window - const Duration(milliseconds: 1));
       expect(sent, [first]);
       expect(queue.pending, last);
       await tester.pump(const Duration(milliseconds: 1));
       expect(sent, [first, last]);
       expect(queue.pending, isNull);
       await tester.pump(ScrubQueue.window);
+    },
+  );
+
+  testWidgets(
+    'each new release extends the quiet period without an intermediate seek',
+    (tester) async {
+      queue.finish(first);
+      expect(queue.dragOrigin, first);
+      for (var i = 1; i <= 9; i++) {
+        await tester.pump(const Duration(milliseconds: 80));
+        final target = Duration(seconds: i);
+        queue.finish(target);
+        expect(queue.dragOrigin, target);
+        expect(sent, [first]);
+      }
+      await tester.pump(ScrubQueue.window);
+      expect(sent, [first, const Duration(seconds: 9)]);
+      await tester.pump(ScrubQueue.window);
+      expect(queue.dragOrigin, isNull);
     },
   );
 
